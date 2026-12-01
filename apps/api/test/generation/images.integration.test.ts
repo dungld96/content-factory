@@ -277,6 +277,74 @@ describe('estimate and generate', () => {
     ]);
   });
 
+  it('names the references over the model limit, and sends only a chosen subset', async () => {
+    // The scene references a Library image (added before the storyboard is reviewed).
+    const base = await createFixture(db, ids);
+    const w: World = { ...base, ...(await addGenerationFixture(db, ids, base)) };
+    await db.query(`INSERT INTO storyboard_scene_assets (project_id, scene_id, asset_id)
+      VALUES ('${w.projectId}', '${w.sceneId}', '${w.assetId}');
+      UPDATE content_items SET status = 'storyboard_review' WHERE id = '${w.contentId}'`);
+    expect((await as('editor', 'POST', `/storyboards/${w.storyboardId}/approve`)).status).toBe(200);
+    expect(
+      (
+        await as('editor', 'PATCH', `/content/${w.contentId}`, {
+          body: { brief: { topic: 'Desk gadgets', productAssetIds: [w.spareAssetId] } },
+        })
+      ).status,
+    ).toBe(200);
+    const provider = await prisma.aiProvider.findUniqueOrThrow({ where: { key: 'mock' } });
+    await prisma.aiModel.upsert({
+      where: { providerId_modelKey: { providerId: provider.id, modelKey: 'mock/one-ref-image' } },
+      create: {
+        providerId: provider.id,
+        modelKey: 'mock/one-ref-image',
+        displayName: 'One reference',
+        qualityTier: 'premium',
+        status: 'enabled',
+        supportedParameters: ['aspect_ratio', 'input_references'],
+        imageConstraints: {
+          maxImages: 1,
+          maxReferences: 1,
+          aspectRatios: ['9:16'],
+          resolutions: [],
+          seed: false,
+        },
+        capabilities: { create: { capability: 'image_generation' } },
+      },
+      update: {},
+    });
+    const url = `/storyboards/${w.storyboardId}/images/estimate`;
+    const body = { modelKey: 'mock/one-ref-image', sceneIds: [w.sceneId] };
+
+    const over = await as('viewer', 'POST', url, { body });
+    expect([over.status, codeOf(over)]).toEqual([422, 'REFERENCES_EXCEED_MODEL_LIMIT']);
+    expect((over.json as { error: { current: unknown } }).error.current).toEqual({
+      modelKey: 'mock/one-ref-image',
+      maxReferences: 1,
+      scenes: [
+        {
+          sceneId: w.sceneId,
+          sceneNumber: 1,
+          references: [
+            { assetId: w.spareAssetId, role: 'product' },
+            { assetId: w.assetId, role: 'scene_reference' },
+          ],
+        },
+      ],
+    });
+
+    const chosen = await as('viewer', 'POST', url, {
+      body: { ...body, referenceAssetIds: [w.assetId] },
+    });
+    expect(chosen.status).toBe(200);
+    expect(bodyOf<ImageEstimateDto>(chosen).scenes.map((s) => s.references)).toEqual([1]);
+
+    const foreign = await as('viewer', 'POST', url, {
+      body: { ...body, referenceAssetIds: [randomUUID()] },
+    });
+    expect([foreign.status, codeOf(foreign)]).toEqual([422, 'REFERENCE_INVALID']);
+  });
+
   it('returns the item to storyboard_review when its image run is canceled', async () => {
     const w = await approvedWorld();
     const run = bodyOf<ImageGenerateResponseDto>(

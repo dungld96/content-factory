@@ -33,6 +33,12 @@ export const imageGenerationRequestSchema = z
     acceptOverBudget: z.boolean().optional(),
     /** Required to generate when the cost cannot be estimated (COST_STRATEGY §3). */
     acceptUnknownCost: z.boolean().optional(),
+    /**
+     * Use only these of each scene's references (character, brief products, environment, scene
+     * references), e.g. to fit the model's reference limit. Every id must be a reference of a
+     * selected scene. Omitted: all references are sent.
+     */
+    referenceAssetIds: z.array(z.uuid()).min(1).max(32).optional(),
   })
   .meta({ id: 'ImageGenerationRequest' });
 export type ImageGenerationRequest = z.output<typeof imageGenerationRequestSchema>;
@@ -57,6 +63,30 @@ export const sceneImagePlanSchema = z
     estimatedUsd: usdAmountSchema.nullable(),
   })
   .meta({ id: 'SceneImagePlan' });
+
+/**
+ * `error.current` of `422 REFERENCES_EXCEED_MODEL_LIMIT`: the model's limit and, per scene over
+ * it, the references that would be sent, so the client can let the user choose a subset.
+ */
+export const referenceLimitConflictSchema = z
+  .object({
+    modelKey: z.string(),
+    maxReferences: z.number().int(),
+    scenes: z.array(
+      z.object({
+        sceneId: z.uuid(),
+        sceneNumber: z.number().int(),
+        references: z.array(
+          z.object({
+            assetId: z.uuid(),
+            role: z.enum(['character', 'product', 'environment', 'scene_reference']),
+          }),
+        ),
+      }),
+    ),
+  })
+  .meta({ id: 'ReferenceLimitConflict' });
+export type ReferenceLimitConflictDto = z.infer<typeof referenceLimitConflictSchema>;
 
 export const imageEstimateSchema = z
   .object({

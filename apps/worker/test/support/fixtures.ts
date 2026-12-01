@@ -187,6 +187,7 @@ export const scriptInput = (w: World, overrides: Partial<ScriptJobInput> = {}): 
   characterVersionId: w.characterVersionId,
   environmentVersionId: null,
   qualityTier: 'economy',
+  voiceEnabled: true,
   ...overrides,
 });
 

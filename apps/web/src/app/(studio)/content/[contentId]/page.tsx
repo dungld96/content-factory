@@ -50,7 +50,6 @@ import { buildSceneRows, nextStep } from '@/lib/scene-board';
 import { AudioPlan } from './audio-plan';
 import { HistoryDrawer } from './history-drawer';
 import { JobActivity } from './job-activity';
-import { KeyframeReview, type SceneBrief } from './keyframe-review';
 import { LiveRefresh } from './live-refresh';
 import { NextStepBar } from './next-step-bar';
 import {
@@ -62,8 +61,8 @@ import {
   ScriptEditor,
 } from './pipeline-controls';
 import { RenderPanel } from './render-panel';
-import { ResyncBriefButton } from './scene-images';
-import { ScenesTab } from './scenes-tab';
+import { ResyncBriefButton } from './resync-brief';
+import { ScenesTab, type SceneInfo } from './scenes-tab';
 import { StageRail, type StageState, type WorkspaceStage } from './stage-rail';
 
 export const dynamic = 'force-dynamic';
@@ -307,7 +306,6 @@ export default async function ContentPage({
       : !keyframesDone || !mediaDone
         ? 'scenes'
         : 'render';
-  const initialStage = !keyframesDone ? 'keyframes' : 'clips';
   const keyframeByScene = new Map(
     board && imageData && board.id === imageData.storyboardVersionId
       ? imageData.scenes.flatMap((s) => (s.keyframe ? [[s.sceneId, s.keyframe] as const] : []))
@@ -323,11 +321,13 @@ export default async function ContentPage({
         const words = wordCount(latestScript.content.voiceOver);
         const claims = latestScript.content.claimsRequiringVerification;
         return [
-          {
-            id: 'length',
-            label: t('check.script.length', { words, seconds: content.targetDurationSeconds }),
-            auto: Math.abs(words - targetWords) <= Math.max(8, targetWords * 0.25),
-          },
+          latestScript.content.voiceOver
+            ? {
+                id: 'length',
+                label: t('check.script.length', { words, seconds: content.targetDurationSeconds }),
+                auto: Math.abs(words - targetWords) <= Math.max(8, targetWords * 0.25),
+              }
+            : { id: 'length', label: t('check.script.silent'), auto: true },
           { id: 'hook', label: t('check.script.hook') },
           { id: 'brief', label: t('check.script.brief') },
           ...(claims.length === 0
@@ -393,7 +393,11 @@ export default async function ContentPage({
         <div className="script-block-head">
           <h3>{t('ws.voiceScript')}</h3>
         </div>
-        <p>“{previousScript.content.voiceOver}”</p>
+        {previousScript.content.voiceOver ? (
+          <p>“{previousScript.content.voiceOver}”</p>
+        ) : (
+          <p className="muted">{t('ws.noNarration')}</p>
+        )}
       </div>
       <div className="script-block">
         <div className="script-block-head">
@@ -568,13 +572,19 @@ export default async function ContentPage({
                   <div className="script-block-head">
                     <h3>{t('ws.voiceScript')}</h3>
                   </div>
-                  <p>“{latestScript.content.voiceOver}”</p>
-                  <p className="muted small-text">
-                    {t('ws.words', {
-                      count: wordCount(latestScript.content.voiceOver),
-                      seconds: content.targetDurationSeconds,
-                    })}
-                  </p>
+                  {latestScript.content.voiceOver ? (
+                    <>
+                      <p>“{latestScript.content.voiceOver}”</p>
+                      <p className="muted small-text">
+                        {t('ws.words', {
+                          count: wordCount(latestScript.content.voiceOver),
+                          seconds: content.targetDurationSeconds,
+                        })}
+                      </p>
+                    </>
+                  ) : (
+                    <p className="muted">{t('ws.noNarration')}</p>
+                  )}
                   {previousScript && (
                     <TextDiff
                       before={previousScript.content.voiceOver}
@@ -629,15 +639,19 @@ export default async function ContentPage({
           </>
         }
       />
-      {canEdit && (
+      {canEdit && !approvedScript && (
         <div className="review-actions">
           {latestScript && <ScriptEditor script={latestScript} />}
           <GenerateButton
             path={`/content/${content.id}/scripts/generate`}
             label={latestScript ? t('ws.regenerateScript') : t('ws.generateScript')}
             again={latestScript !== undefined}
-            primary={!latestScript}
+            primary
             models={optionsOf(textModels)}
+            dialog={{
+              title: latestScript ? t('ws.regenerateScript') : t('ws.generateScript'),
+              description: latestScript ? t('pc.regenerateScriptDesc') : t('pc.generateScriptDesc'),
+            }}
           />
         </div>
       )}
@@ -656,7 +670,7 @@ export default async function ContentPage({
                 <p className="small-text">
                   <b>{t('ws.hookLine')}</b> “{v.content.hook}”
                 </p>
-                <p className="small-text muted">“{v.content.voiceOver}”</p>
+                {v.content.voiceOver && <p className="small-text muted">“{v.content.voiceOver}”</p>}
                 {canEdit && v.status === 'pending_review' && (
                   <div className="review-actions">
                     <ReviewButtons
@@ -705,14 +719,23 @@ export default async function ContentPage({
       </details>
     ) : null;
 
+  // Once a storyboard is approved (gate 2) its scenes are no longer edited from here.
+  const boardApproved = storyboardList.some((b) => b.isApproved);
+  const canEditBoard = canEdit && !boardApproved;
   const generateStoryboard =
-    canEdit && approvedScript ? (
+    // Like the script: hidden once a storyboard is approved (gate 2); the model is chosen in a dialog.
+    canEdit && approvedScript && !boardApproved ? (
       <GenerateButton
         path={`/scripts/${approvedScript.id}/storyboards/generate`}
         label={storyboardList.length > 0 ? t('ws.regenerateBoard') : t('ws.generateBoard')}
         again={storyboardList.length > 0}
-        primary={storyboardList.length === 0}
+        primary
         models={optionsOf(textModels)}
+        dialog={{
+          title: storyboardList.length > 0 ? t('ws.regenerateBoard') : t('ws.generateBoard'),
+          description:
+            storyboardList.length > 0 ? t('pc.regenerateBoardDesc') : t('pc.generateBoardDesc'),
+        }}
       />
     ) : null;
 
@@ -812,8 +835,8 @@ export default async function ContentPage({
                     </p>
                     <div className="scene-foot">
                       <span className="tag">{scene.cameraMovement}</span>
-                      {canEdit && <SceneEditor scene={scene} />}
-                      {canEdit && (
+                      {canEditBoard && <SceneEditor scene={scene} />}
+                      {canEditBoard && (
                         <SceneReferencesButton scene={scene} projectId={content.projectId} />
                       )}
                     </div>
@@ -859,36 +882,22 @@ export default async function ContentPage({
     </section>
   );
 
-  const sceneBriefs: Record<string, SceneBrief> = Object.fromEntries(
+  const sceneInfo: Record<string, SceneInfo> = Object.fromEntries(
     (board && imageData && board.id === imageData.storyboardVersionId ? board.scenes : []).map(
       (sc) => [
         sc.id,
         {
-          title:
-            sc.visualDescription.length > 90
-              ? `${sc.visualDescription.slice(0, 88)}…`
-              : sc.visualDescription,
-          detail: `${String(sc.durationSeconds)} s · ${sc.shotType} · ${sc.cameraMovement}`,
+          visualDescription: sc.visualDescription,
+          shotType: sc.shotType,
+          cameraAngle: sc.cameraAngle,
+          cameraMovement: sc.cameraMovement,
+          onScreenText: sc.onScreenText,
         },
       ],
     ),
   );
   const scenesPanel = (
     <>
-      {canEdit && imageData && imageData.scenes.length > 0 && (
-        <KeyframeReview
-          images={imageData}
-          scenes={sceneBriefs}
-          subtitle={`${content.title} · ${projectName}`}
-          clips={{ done: clipCount, total: sceneCount }}
-          voice={{
-            done: voiceCount,
-            total: voiceScenes.length,
-            enabled: content.voiceEnabled,
-          }}
-          confirmThresholdUsd={threshold}
-        />
-      )}
       <ScenesTab
         contentId={content.id}
         canEdit={canEdit}
@@ -905,7 +914,8 @@ export default async function ContentPage({
         imageModels={optionsOf(imageModels)}
         videoModels={optionsOf(videoModels)}
         profiles={profileList}
-        initialStage={initialStage}
+        aspectRatio={content.aspectRatio}
+        sceneInfo={sceneInfo}
         voiceEnabled={content.voiceEnabled}
         confirmThresholdUsd={threshold}
       />

@@ -84,10 +84,13 @@ export function GenerateButton(props: {
   readonly primary?: boolean;
   /** Enabled text models (M8.5 Q3); empty → the task route only. */
   readonly models?: readonly ModelOption[];
+  /** Ask in a dialog (with the model choice) instead of a model select beside the button. */
+  readonly dialog?: { readonly title: string; readonly description: string } | undefined;
 }) {
   const t = useT();
   const locale = useLocale();
   const router = useRouter();
+  const [open, setOpen] = useState(false);
   const [modelKey, setModelKey] = useState('');
   const [job, setJob] = useState<GenerationJobDto | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -114,27 +117,81 @@ export function GenerateButton(props: {
       setError(errorText(r));
       return;
     }
+    setOpen(false);
     setJob(r.data.job);
     router.refresh();
   }
 
   const running = job !== null && !TERMINAL.has(job.status);
+  const models = props.models ?? [];
   return (
     <>
-      <ModelSelect
-        models={props.models ?? []}
-        value={modelKey}
-        disabled={busy || running}
-        onChange={setModelKey}
-      />
+      {!props.dialog && (
+        <ModelSelect
+          models={models}
+          value={modelKey}
+          disabled={busy || running}
+          onChange={setModelKey}
+        />
+      )}
       <button
         type="button"
         className={props.primary ? 'btn primary' : 'btn ghost'}
-        onClick={() => void start()}
+        onClick={() => {
+          if (props.dialog) {
+            setError(null);
+            setOpen(true);
+          } else void start();
+        }}
         disabled={busy || running}
       >
         <Icon name="generate" /> {running ? t('pc.generating') : props.label}
       </button>
+      {props.dialog && (
+        <Modal
+          open={open}
+          onClose={() => {
+            setOpen(false);
+          }}
+          title={props.dialog.title}
+          description={props.dialog.description}
+        >
+          <form
+            className="form"
+            aria-label={props.dialog.title}
+            onSubmit={(e) => {
+              e.preventDefault();
+              void start();
+            }}
+          >
+            {models.length > 0 ? (
+              <ModelSelect
+                models={models}
+                value={modelKey}
+                disabled={busy}
+                onChange={setModelKey}
+              />
+            ) : (
+              <p className="muted small-text">{t('pc.routeModel')}</p>
+            )}
+            <ErrorText error={error} />
+            <div className="form-actions">
+              <button
+                type="button"
+                className="btn"
+                onClick={() => {
+                  setOpen(false);
+                }}
+              >
+                {t('common.cancel')}
+              </button>
+              <button type="submit" className="btn primary" disabled={busy}>
+                <Icon name="generate" /> {busy ? t('pc.generating') : props.label}
+              </button>
+            </div>
+          </form>
+        </Modal>
+      )}
       {job && (
         <span className="job-line" role="status">
           {t('pc.job', { status: t(`state.${job.status}`) })}
@@ -151,7 +208,7 @@ export function GenerateButton(props: {
           what={t('pc.theJob', { label: props.label.toLowerCase() })}
         />
       )}
-      <ErrorText error={error} />
+      {!props.dialog && <ErrorText error={error} />}
     </>
   );
 }
@@ -281,7 +338,7 @@ export function ScriptEditor({ script }: { readonly script: ScriptVersionDto }) 
           </label>
           <label className="field">
             {t('pc.voiceOver')}
-            <textarea name="voiceOver" defaultValue={script.content.voiceOver} required rows={6} />
+            <textarea name="voiceOver" defaultValue={script.content.voiceOver} rows={6} />
           </label>
           <label className="field">
             {t('pc.cta')}
@@ -344,7 +401,7 @@ export function SceneEditor({ scene }: { readonly scene: StoryboardSceneDto }) {
     <>
       <button
         type="button"
-        className="btn small ghost"
+        className="btn small soft"
         onClick={() => {
           setOpen(true);
         }}
@@ -429,7 +486,7 @@ export function SceneReferencesButton(props: {
     <>
       <button
         type="button"
-        className="btn small ghost"
+        className="btn small soft"
         onClick={() => {
           setOpen(true);
         }}

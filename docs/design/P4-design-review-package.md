@@ -143,3 +143,21 @@ an all-off render keeps its silent AAC track.
 
 Tests: API integration (estimate/generate 409, plan without voice blockers, switch back on); web
 unit (board column "Off", scene done without voice-over).
+
+## 12. Revision 3 — no narration when the voice-over is off (owner, 2026-11-27)
+
+Owner decision of 2026-11-27: "if the brief has no voice-over, the script must have no narration."
+This replaces the part of §11 that kept the narration text: an item with the voice-over off gets a
+script without narration, and its storyboard scenes have none either.
+
+| Change                                                                                                                                                                                                                                            | Where                                    |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------- |
+| Prompt template `script.v2` = `script.v1` plus the `voiceOver` switch; off adds a system rule (no narration, `voiceOver` is `""`, the story is told with visuals and on-screen text). With the voice-over on it renders `script.v1` word for word | `@acf/content-domain` prompts            |
+| `ScriptJobInput.voiceEnabled` (default true for jobs created before); new script jobs record `script.v2` and the item's switch, so both are part of the execution key                                                                             | content-domain jobs, `GenerationService` |
+| `ScriptContent.voiceOver` may be empty (still at most 6,000 characters); existing scripts stay valid                                                                                                                                              | content-domain script                    |
+| The worker replays the template the job recorded (`script.v1` jobs unchanged); a storyboard made from a script without narration stores every `voiceOverSegment` as `""`                                                                          | worker `generation-processor`            |
+| Web: the script shows "No narration" instead of the voice-over and word count; the length check reads "No narration"; the script editor no longer requires the voice-over field                                                                   | content page, `pipeline-controls.tsx`    |
+
+Switching the voice-over off after a script exists does not rewrite it: generate a new script.
+Tests: content-domain unit (`script-v2.test.ts`), worker integration (script.v2 without narration,
+storyboard without narration).

@@ -86,7 +86,7 @@ function layoutIssues(): string[] {
       /(auto|scroll)/.test(s.overflowX) &&
       el.scrollWidth > el.clientWidth + 1 &&
       !el.matches(
-        '.board, .board *, .seg, .tabs, .rail, .stage-rail, .chips, .kf-strip, .page-tabs, .table-box',
+        '.board, .board *, .seg, .tabs, .rail, .stage-rail, .chips, .page-tabs, .table-box, .ss-scenes',
       ) &&
       !(el.classList.contains('table-wrap') && !el.querySelector('.stack-mobile'))
     );

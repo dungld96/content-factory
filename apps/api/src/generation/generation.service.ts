@@ -43,6 +43,7 @@ import {
 import {
   databaseErrorInfo,
   PostgresSqlState,
+  assetUsableBy,
   type ContentItem,
   type GenerationJob,
   type GenerationJobKind,
@@ -80,7 +81,7 @@ const REQUIRED_PARAMETERS = new Set<string>([
   LlmParameter.STRUCTURED_OUTPUTS,
 ]);
 const TEMPLATE: Readonly<Record<TextJobKind, string>> = {
-  script_generation: 'script.v1',
+  script_generation: 'script.v2',
   storyboard_generation: 'storyboard.v2',
 };
 const DEFAULT_TIER: QualityTier = 'economy';
@@ -157,6 +158,7 @@ export class GenerationService {
       characterVersionId: brief.characterVersionId,
       environmentVersionId: brief.environmentVersionId,
       qualityTier: DEFAULT_TIER,
+      voiceEnabled: item.voiceEnabled,
     });
     const inputVersionIds = [brief.characterVersionId, brief.environmentVersionId].filter(
       (x): x is string => x !== null,
@@ -635,7 +637,7 @@ export class GenerationService {
       productIds.length === 0
         ? []
         : await this.prisma.client.asset.findMany({
-            where: { id: { in: [...productIds] }, projectId: item.projectId },
+            where: { id: { in: [...productIds] }, ...assetUsableBy(item.projectId) },
             select: { id: true, assetType: true, archivedAt: true, approvalStatus: true },
           });
     const products = productIds.map((id) => ({

@@ -41,6 +41,7 @@ import {
   scriptJobInputSchema,
   scriptRuleIssues,
   scriptV1,
+  scriptV2,
   STORYBOARD_SCHEMA_VERSION,
   storyboardContentSchema,
   storyboardJobInputSchema,
@@ -61,7 +62,7 @@ import {
   VIDEO_POLL_JOB_NAME,
   videoPollDelayMs,
 } from '@acf/content-domain';
-import type { GenerationJob, Prisma, PrismaClient } from '@acf/database';
+import { assetUsableBy, type GenerationJob, type Prisma, type PrismaClient } from '@acf/database';
 import { ZodError, type z } from 'zod';
 
 import type { JobStore } from './job-store.js';
@@ -273,7 +274,7 @@ export class GenerationProcessor {
       input.characterVersionId ? this.brandRef('character', input.characterVersionId) : null,
       input.environmentVersionId ? this.brandRef('environment', input.environmentVersionId) : null,
     ]);
-    const prompt = renderPrompt(scriptV1, {
+    const variables = {
       language: input.language,
       targetDurationSeconds: input.targetDurationSeconds,
       aspectRatio: input.aspectRatio,
@@ -281,7 +282,12 @@ export class GenerationProcessor {
       claimFlags: input.claimFlags,
       character,
       environment,
-    });
+    };
+    // The job records its template: jobs queued before P4d replay script.v1 exactly.
+    const prompt =
+      job.promptTemplateId === scriptV2.id
+        ? renderPrompt(scriptV2, { ...variables, voiceOver: input.voiceEnabled })
+        : renderPrompt(scriptV1, variables);
     const content = await this.generate<ScriptContent>(
       job,
       prompt.snapshot,
@@ -403,7 +409,8 @@ export class GenerationProcessor {
             imagePrompt: scene.imagePrompt,
             videoPrompt: scene.videoPrompt,
             negativePrompt: scene.negativePrompt,
-            voiceOverSegment: scene.voiceOverSegment,
+            // A script without narration (no voice-over, P4d) gives scenes without narration.
+            voiceOverSegment: scriptContent.voiceOver === '' ? '' : scene.voiceOverSegment,
             onScreenText: scene.onScreenText,
             acceptanceChecks: scene.acceptanceChecks,
           },
@@ -586,8 +593,12 @@ export class GenerationProcessor {
     // The job's own template id: jobs queued before image.v2 are labelled image.v1.
     await jobs.recordPrompt(job.id, `### ${job.promptTemplateId}\n${prompt}`);
 
+    // P6: references may be shared library assets or the project's own.
     const rows = await prisma.asset.findMany({
-      where: { projectId: job.projectId, id: { in: input.references.map((r) => r.assetId) } },
+      where: {
+        id: { in: input.references.map((r) => r.assetId) },
+        ...assetUsableBy(job.projectId),
+      },
       select: { id: true, storageKey: true, mimeType: true },
     });
     const references: ImageReference[] = [];

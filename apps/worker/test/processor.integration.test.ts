@@ -276,6 +276,39 @@ describe('storyboard generation', () => {
     expect(scenes.map((sc) => Number(sc.durationSeconds))).toEqual([6, 8, 8, 8]);
   });
 
+  it('voice-over off (P4d): script.v2 asks for no narration, and its storyboard has none', async () => {
+    const scriptJob = await createJob(
+      prisma,
+      world,
+      'script_generation',
+      scriptInput(world, { voiceEnabled: false }),
+      'script.v2',
+    );
+    mock.enqueue({ kind: 'result', text: json(sampleScript({ voiceOver: '' })) });
+    const before = mock.calls.length;
+    expect((await processor.process(scriptJob)).type).toBe('succeeded');
+    expect(mock.calls[before]?.request.messages[0]?.content).toContain('NO voice-over');
+    const scriptId = (await jobRow(scriptJob)).resultScriptVersionId ?? '';
+    const stored = await prisma.scriptVersion.findUniqueOrThrow({ where: { id: scriptId } });
+    expect((stored.content as { voiceOver: string }).voiceOver).toBe('');
+    await approveScript(prisma, world, scriptId);
+
+    // The model still writes narration into the scenes: it is dropped, the script has none.
+    const boardJob = await createJob(
+      prisma,
+      world,
+      'storyboard_generation',
+      storyboardInput(world, scriptId),
+    );
+    mock.enqueue({ kind: 'result', text: json(sampleStoryboard()) });
+    expect((await processor.process(boardJob)).type).toBe('succeeded');
+    const scenes = await prisma.storyboardScene.findMany({
+      where: { storyboardVersionId: (await jobRow(boardJob)).resultStoryboardVersionId ?? '' },
+    });
+    expect(scenes.length).toBeGreaterThan(0);
+    expect(scenes.every((sc) => sc.voiceOverSegment === '')).toBe(true);
+  });
+
   it('stores scenes with offered character/environment versions and reference assets', async () => {
     const scriptId = await approvedScript();
     const jobId = await createJob(

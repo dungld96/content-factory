@@ -22,8 +22,8 @@ export const scriptContentSchema = z.strictObject({
     estimatedSceneCount: z.number().int().min(1).max(12),
   }),
   hook: text(300),
-  /** Full narration. */
-  voiceOver: text(6000),
+  /** Full narration; empty when the item has no voice-over (P4d, script.v2). */
+  voiceOver: z.string().trim().max(6000),
   onScreenText: z.array(text(200)).max(30),
   sceneOutline: z
     .array(

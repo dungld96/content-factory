@@ -47,16 +47,22 @@ test('owner: picks a model and approves an earlier script version', async ({ pag
   await page.waitForURL(/\/content\/[0-9a-f-]{36}/);
   contentUrl = page.url();
 
-  // Q3: the script panel offers the enabled text models next to the task route.
-  const model = page.getByLabel('Model');
+  // Q3: generating asks in a dialog that offers the enabled text models next to the task route.
+  await page.getByRole('button', { name: 'Generate script' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Generate script' });
+  const model = dialog.getByLabel('Model');
   await expect(model).toBeVisible();
   await expect(model.locator('option')).toContainText(['Default (task route)']);
   expect(await model.locator('option').count()).toBeGreaterThan(1);
-
-  await page.getByRole('button', { name: 'Generate script' }).click();
+  await dialog.getByRole('button', { name: 'Generate script' }).click();
+  await expect(dialog).toHaveCount(0);
   await expect(page.getByText(/Version 1 ·/).first()).toBeVisible({ timeout: GENERATION_TIMEOUT });
   await page.reload();
   await page.getByRole('button', { name: 'Regenerate script' }).click();
+  await page
+    .getByRole('dialog', { name: 'Regenerate script' })
+    .getByRole('button', { name: 'Regenerate script' })
+    .click();
   await expect(page.getByText(/Version 2 ·/).first()).toBeVisible({ timeout: GENERATION_TIMEOUT });
   await page.reload();
 

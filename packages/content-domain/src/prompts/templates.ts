@@ -60,6 +60,31 @@ export const scriptV1: PromptTemplate<ScriptV1Variables> = {
   ],
 };
 
+// ----------------------------------------------------------------------------- script.v2
+
+/**
+ * script.v1 plus the item's voice-over switch (P4d): an item without voice-over gets a script
+ * without narration (`voiceOver` is empty), told through visuals and on-screen text.
+ */
+export const scriptV2Variables = scriptV1Variables.extend({ voiceOver: z.boolean() });
+export type ScriptV2Variables = z.infer<typeof scriptV2Variables>;
+
+export const scriptV2: PromptTemplate<ScriptV2Variables> = {
+  id: 'script.v2',
+  variables: scriptV2Variables,
+  build: (v) => {
+    const [system, user] = scriptV1.build(v);
+    if (!system || !user) throw new Error('script.v1 must build a system and a user message');
+    if (v.voiceOver) return [system, user];
+    const silent = [
+      'This video has NO voice-over: nobody speaks. Set voiceOver to an empty string "".',
+      'Tell the story with visuals and onScreenText only: put the hook and the key message in onScreenText, keep each line short enough to read on screen.',
+      'Ignore the rule about the voice-over being speakable; sceneOutline still covers the whole duration.',
+    ].join('\n');
+    return [{ ...system, content: `${system.content}\n${silent}` }, user];
+  },
+};
+
 // ----------------------------------------------------------------------------- storyboard.v1
 
 const offeredVersion = z.strictObject({

@@ -10,6 +10,7 @@ import {
   type ImageEstimateDto,
   type ImageGenerateResponseDto,
   type ImageGenerationRequest,
+  type ReferenceLimitConflictDto,
   type StoryboardImagesDto,
 } from '@acf/contracts';
 import {
@@ -29,6 +30,7 @@ import {
   type ReferenceRole,
 } from '@acf/content-domain';
 import {
+  assetUsableBy,
   databaseErrorInfo,
   PostgresSqlState,
   type Asset,
@@ -40,7 +42,7 @@ import type { Actor } from '../auth/actor.js';
 import { BudgetsService } from '../budgets/budgets.service.js';
 import { ApiError } from '../common/api-error.js';
 import { archived, notFound, referenceNotFound } from '../common/domain-errors.js';
-import { toAssetDto } from '../assets/assets.service.js';
+import { requireAssetAccess, toAssetDto } from '../assets/asset-dto.js';
 import { ObjectStoreService, storageFailure } from '../infrastructure/object-store.service.js';
 import { PrismaService } from '../infrastructure/prisma.service.js';
 import { ProjectAccess } from '../projects/project-access.service.js';
@@ -414,7 +416,7 @@ export class ImagesService {
   ): Promise<AssetDto> {
     const asset = await this.prisma.client.asset.findUnique({ where: { id: assetId } });
     if (!asset) throw notFound('asset');
-    await this.access.require(actor, asset.projectId, 'editor', { mutation: true });
+    await requireAssetAccess(this.access, actor, asset, 'editor', { mutation: true });
     if (!REVIEWABLE.has(asset.assetType)) {
       throw error(
         HttpStatus.UNPROCESSABLE_ENTITY,
@@ -490,11 +492,32 @@ export class ImagesService {
           return s;
         })
       : storyboard.scenes;
-    const maxRefs = Math.max(...selected.map((s) => referencesOf(s, products).length), 0);
+    // A chosen subset of references (e.g. to fit the model's limit) applies to every scene.
+    const allowed = request.referenceAssetIds ? new Set(request.referenceAssetIds) : null;
+    if (allowed) {
+      const known = new Set(
+        selected.flatMap((s) => referencesOf(s, products).map((r) => r.assetId)),
+      );
+      const unknown = [...allowed].filter((id) => !known.has(id));
+      if (unknown.length > 0) {
+        throw new ApiError({
+          status: HttpStatus.UNPROCESSABLE_ENTITY,
+          code: ApiErrorCode.ReferenceInvalid,
+          message: 'referenceAssetIds may only name references of the selected scenes.',
+          details: unknown.map((id) => ({ path: 'referenceAssetIds', message: id })),
+        });
+      }
+    }
+    const refsFor = (s: SceneRow) => {
+      const all = referencesOf(s, products);
+      return allowed ? all.filter((r) => allowed.has(r.assetId)) : all;
+    };
+    const maxRefs = Math.max(...selected.map((s) => refsFor(s).length), 0);
 
     // Route once with the largest reference count; the resolution defaults to 2K when supported.
     let row: Awaited<ReturnType<ImageService['route']>>['row'];
     let resolution: ImageResolution | null = request.resolution ?? null;
+    let maxReferences: number | null = null;
     try {
       const probe = await this.images.route(
         { qualityTier: 'economy' },
@@ -506,6 +529,7 @@ export class ImagesService {
       ) {
         resolution = DEFAULT_IMAGE_RESOLUTION;
       }
+      maxReferences = probe.row.imageConstraints?.maxReferences ?? null;
       const perCall = Math.min(count, probe.row.imageConstraints?.maxImages ?? 1);
       const placeholder = { mimeType: 'image/png' as const, bytes: new Uint8Array([0]) };
       ({ row } = await this.images.route(
@@ -525,6 +549,9 @@ export class ImagesService {
       }
       if (e instanceof ImageConstraintError) {
         const refs = e.issues.some((i) => i.includes('reference'));
+        if (refs && maxReferences !== null) {
+          throw referenceLimitError(e.modelKey, maxReferences, selected, refsFor, products);
+        }
         throw error(
           HttpStatus.UNPROCESSABLE_ENTITY,
           refs ? ApiErrorCode.ReferencesExceedModelLimit : ApiErrorCode.ModelLimits,
@@ -545,7 +572,7 @@ export class ImagesService {
     ]);
     const scenes: ScenePlan[] = [];
     for (const scene of selected) {
-      const references = referencesOf(scene, products);
+      const references = refsFor(scene);
       const sceneHash = sceneContentHash({
         scene: imageScene(scene),
         aspectRatio,
@@ -628,7 +655,7 @@ export class ImagesService {
   private async assertProducts(projectId: string, assetIds: readonly string[]): Promise<void> {
     if (assetIds.length === 0) return;
     const rows = await this.prisma.client.asset.findMany({
-      where: { id: { in: [...assetIds] }, projectId },
+      where: { id: { in: [...assetIds] }, ...assetUsableBy(projectId) },
       select: { id: true, assetType: true, archivedAt: true, approvalStatus: true },
     });
     const problems = assetIds.flatMap((id, i) => {
@@ -654,7 +681,7 @@ export class ImagesService {
     const store = this.storage.require();
     const ids = [...new Set(scenes.flatMap((s) => s.references.map((r) => r.assetId)))];
     const assets = await this.prisma.client.asset.findMany({
-      where: { projectId, id: { in: ids } },
+      where: { id: { in: ids }, ...assetUsableBy(projectId) },
       select: { id: true, storageKey: true, archivedAt: true },
     });
     for (const id of ids) {
@@ -702,6 +729,39 @@ export class ImagesService {
       ),
     );
   }
+}
+
+/**
+ * 422 REFERENCES_EXCEED_MODEL_LIMIT with the limit and, per scene over it, all of its references
+ * (`ReferenceLimitConflictDto`), so the user can choose which ones to send.
+ */
+function referenceLimitError(
+  modelKey: string,
+  maxReferences: number,
+  selected: readonly SceneRow[],
+  refsFor: (s: SceneRow) => readonly { assetId: string; role: ReferenceRole }[],
+  products: readonly string[],
+): ApiError {
+  const over = selected.filter((s) => refsFor(s).length > maxReferences);
+  const current: ReferenceLimitConflictDto = {
+    modelKey,
+    maxReferences,
+    scenes: over.map((s) => ({
+      sceneId: s.id,
+      sceneNumber: s.sceneNumber,
+      references: referencesOf(s, products),
+    })),
+  };
+  const first = over[0];
+  const message = first
+    ? `Scene ${String(first.sceneNumber)} has ${String(refsFor(first).length)} reference images; ${modelKey} accepts at most ${String(maxReferences)}. Choose which references to send (referenceAssetIds) or route a model that accepts more.`
+    : `${modelKey} accepts at most ${String(maxReferences)} reference images.`;
+  return error(
+    HttpStatus.UNPROCESSABLE_ENTITY,
+    ApiErrorCode.ReferencesExceedModelLimit,
+    message,
+    current,
+  );
 }
 
 const REVIEWABLE: ReadonlySet<string> = new Set(['image', 'reference', 'video', 'audio']);

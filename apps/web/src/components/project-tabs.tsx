@@ -7,8 +7,8 @@ import { useT } from '@/components/i18n-provider';
 import type { MessageKey } from '@/lib/i18n';
 
 /**
- * Sections of a project (redesign R-D1): content, brand, masters, costs and its library. Masters
- * and the library are workspace pages filtered to the project.
+ * Sections of a project (redesign R-D1): content, brand, masters and costs. Masters is the
+ * workspace page filtered to the project; the project library is reached from the Library menu.
  */
 export function ProjectTabs({ projectId }: { readonly projectId: string }) {
   const t = useT();
@@ -27,7 +27,6 @@ export function ProjectTabs({ projectId }: { readonly projectId: string }) {
       label: 'project.tab.costs',
       current: path.startsWith(`${base}/costs`),
     },
-    { href: `/assets?project=${projectId}`, label: 'project.tab.library', current: false },
   ];
   return (
     <nav className="page-tabs" aria-label={t('project.tabs')}>

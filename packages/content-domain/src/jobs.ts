@@ -61,6 +61,11 @@ export const scriptJobInputSchema = z.strictObject({
   characterVersionId: z.uuid().nullable(),
   environmentVersionId: z.uuid().nullable(),
   qualityTier,
+  /**
+   * P4d: the item has a voice-over. False asks for a script without narration (script.v2).
+   * Jobs created before this field existed had narration.
+   */
+  voiceEnabled: z.boolean().default(true),
 });
 export type ScriptJobInput = z.infer<typeof scriptJobInputSchema>;
 

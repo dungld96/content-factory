@@ -50,7 +50,6 @@ export function AudioPlan(props: {
           <small className="muted">{props.voiceEnabled ? t('ap.onHint') : t('ap.offHint')}</small>
         </span>
       </label>
-      <p className="muted small-text">{t('ap.music')}</p>
       {error && (
         <p className="form-error" role="alert">
           {error}

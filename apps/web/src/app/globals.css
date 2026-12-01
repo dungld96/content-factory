@@ -2447,6 +2447,11 @@ input.filter {
   box-shadow: 0 20px 70px #10182840;
 }
 
+/* The asset picker (brief product photos, brand references): twice the dialog width. */
+.modal:has(.picker-toolbar) {
+  width: min(1040px, calc(100% - 32px));
+}
+
 .modal::backdrop {
   background: #11182766;
 }
@@ -3469,4 +3474,69 @@ img.board-thumb {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* --- Reference limit (keyframe): too many references for the model, choose a subset -------- */
+.ref-limit {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--red-soft);
+  color: var(--red);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.ref-limit p {
+  margin: 0;
+}
+
+.ref-using {
+  margin: 6px 0 0;
+}
+
+.ref-pick {
+  list-style: none;
+  margin: 0 0 12px;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  gap: 10px;
+}
+
+.ref-pick label {
+  display: grid;
+  gap: 6px;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  cursor: pointer;
+  font-size: 12px;
+  position: relative;
+}
+
+.ref-pick li.on label {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+.ref-pick input {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+}
+
+.ref-pick img {
+  width: 100%;
+  aspect-ratio: 1;
+  object-fit: cover;
+  border-radius: 6px;
+  background: var(--line);
+}
+
+.ref-pick input:disabled ~ img {
+  opacity: 0.5;
 }

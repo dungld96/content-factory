@@ -369,7 +369,8 @@ Request body (estimate and generate):
   "modelKey": "bytedance-seed/seedream-5-0-flash",
   "seed": 7,
   "regenerate": false,
-  "acceptUnknownCost": false
+  "acceptUnknownCost": false,
+  "referenceAssetIds": ["uuid"]
 }
 ```
 
@@ -380,11 +381,17 @@ image_generation <modelKey> [--zdr]`). Per scene the plan says `generate`, `reus
 `skip_existing_result` (identical inputs already produced candidates; `regenerate: true` overrides)
 or `skip_in_progress`. A scene listed explicitly in `sceneIds` is generated even when it has a
 keyframe. References sent with each scene: the character master's primary asset, the environment
-master's primary asset, then the scene's reference assets; each must have a stored file.
+master's primary asset, then the scene's reference assets; each must have a stored file. The
+brief's product photos are sent with every scene (after the character). `referenceAssetIds`
+keeps only those references (e.g. to fit the model's limit); each id must be a reference of a
+selected scene (`422 REFERENCE_INVALID` otherwise).
 
 Errors: `409 STORYBOARD_NOT_APPROVED` (gate 2), `409 INVALID_PIPELINE_STATE`, `409
 GENERATION_IN_PROGRESS`, `422 NO_MODEL_ROUTE`, `422 MODEL_LIMITS` (resolution, aspect ratio or
-seed not supported), `422 REFERENCES_EXCEED_MODEL_LIMIT`, `422 REFERENCE_FILE_MISSING`, `422
+seed not supported), `422 REFERENCES_EXCEED_MODEL_LIMIT` (`error.current` =
+`{ modelKey, maxReferences, scenes: [{ sceneId, sceneNumber, references: [{ assetId, role }] }] }`
+for the scenes over the limit; resend with `referenceAssetIds` or another model), `422
+REFERENCE_FILE_MISSING`, `422
 UNKNOWN_COST_NOT_ACCEPTED` (the plan is in `error.current`; resend with `acceptUnknownCost: true`),
 `503 STORAGE_NOT_CONFIGURED`.
 

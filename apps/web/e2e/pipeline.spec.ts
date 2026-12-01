@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 
 // The script → storyboard pipeline end to end: web → API → BullMQ → worker → fixture LLM
 // (no network, no cost) → PostgreSQL → web. Runs against the seeded demo workspace.
@@ -29,9 +29,6 @@ async function openDemoContent(page: Page, email: string, password: string) {
  * & export; redesign R3). Keyframes, clips and voice-over are stages inside Scenes (UX review U1).
  */
 async function openTab(page: Page, name: RegExp) {
-  if (/Keyframes|Clips|Voice-over/.test(name.source)) {
-    await page.getByRole('tab', { name: /^Scenes/ }).click();
-  }
   await page.getByRole('tab', { name }).click();
   await expect(page.getByRole('tab', { name })).toHaveAttribute('aria-selected', 'true');
 }
@@ -50,6 +47,10 @@ test('editor: brief → script → edit → approve → storyboard → scene edi
 
   // Gate 0: generate the script (async job processed by the worker).
   await page.getByRole('button', { name: 'Generate script' }).click();
+  await page
+    .getByRole('dialog', { name: 'Generate script' })
+    .getByRole('button', { name: 'Generate script' })
+    .click();
   const v1 = page.getByRole('article', { name: 'Script version 1' });
   await expect(v1).toBeVisible({ timeout: GENERATION_TIMEOUT });
   await expect(v1).toContainText('Pending review');
@@ -73,6 +74,10 @@ test('editor: brief → script → edit → approve → storyboard → scene edi
   // Storyboard from the approved script.
   await openTab(page, /^Storyboard/);
   await page.getByRole('button', { name: 'Generate storyboard' }).click();
+  await page
+    .getByRole('dialog', { name: 'Generate storyboard' })
+    .getByRole('button', { name: 'Generate storyboard' })
+    .click();
   const s1 = page.getByRole('article', { name: 'Storyboard version 1' });
   await expect(s1).toBeVisible({ timeout: GENERATION_TIMEOUT });
   await expect(s1.getByRole('list', { name: 'Scenes' }).getByRole('listitem')).not.toHaveCount(0);
@@ -97,65 +102,69 @@ test('editor: brief → script → edit → approve → storyboard → scene edi
   await expect(page.getByRole('article', { name: 'Storyboard version 2' })).toContainText('In use');
 });
 
-test('editor: scene images → review → keyframes (gate 3)', async ({ page }) => {
-  test.setTimeout(120_000);
+/** Scene Studio: open scene `n` from the scene list (the URL keeps it across reloads). */
+async function openScene(page: Page, n: number) {
+  await page
+    .getByRole('region', { name: 'Scene list' })
+    .getByRole('button', { name: new RegExp(`^Scene ${String(n)}:`) })
+    .click();
+  await expect(page).toHaveURL(new RegExp(`#scenes\\?scene=${String(n)}$`));
+}
+
+/** Reloads until `locator` shows (the worker finished), keeping the open scene. */
+async function waitAfterReload(page: Page, locator: Locator) {
+  await expect
+    .poll(
+      async () => {
+        await page.reload();
+        await expect(page.getByLabel('Scene Studio')).toBeVisible();
+        return locator.count();
+      },
+      { timeout: GENERATION_TIMEOUT, intervals: [1_000] },
+    )
+    .toBeGreaterThan(0);
+}
+
+test('editor: scene images → pick → approve keyframes (gate 3)', async ({ page }) => {
+  test.setTimeout(180_000);
   await openDemoContent(page, EDITOR, passwordOf('EDITOR'));
-  // With an approved storyboard the workspace opens on the keyframes tab.
-  await expect(page.getByRole('tab', { name: /^Keyframes/ })).toHaveAttribute(
-    'aria-selected',
-    'true',
-  );
-  const panel = page.getByLabel('Scene image controls');
-  await expect(panel).toBeVisible();
-
-  // Scene board selection (canvas): nothing failed, so Retry selected stays off.
-  const batch = page.getByLabel('Selected scenes');
-  await page.getByRole('checkbox', { name: 'Select scene 1' }).click();
-  await expect(batch).toContainText('1 selected');
-  await expect(batch.getByRole('button', { name: 'Retry selected' })).toBeDisabled();
-  await page.getByRole('checkbox', { name: 'Select scene 1' }).click();
-  await expect(batch).toContainText('0 selected');
-
-  // The price is on the button (R-D4): the seeded mock image model is free ($0, never "?"), so
-  // it is within the cost threshold and generates in one click.
-  const generate = panel.getByRole('button', { name: /^Generate images · ~\$0$/ });
-  await expect(generate).toBeVisible();
-  await expect(panel.getByLabel('Image estimate')).toContainText('mock/solid-image');
-
-  // One job per scene; the worker generates, validates and stores the images.
-  await generate.click();
-  await expect(page.getByLabel('Content status')).toHaveText('Asset review', {
-    timeout: GENERATION_TIMEOUT,
-  });
-  await page.reload();
-  // Pages stream behind a loading state: wait for the panel before counting its scenes.
-  await expect(page.getByLabel('Scene image controls')).toBeVisible();
-  const scenes = page.getByRole('article', { name: /^Scene \d+ images$/ });
-  const sceneCount = await scenes.count();
+  // With an approved storyboard the workspace opens on Scene Studio.
+  await expect(page.getByRole('tab', { name: /^Scenes/ })).toHaveAttribute('aria-selected', 'true');
+  const list = page.getByRole('region', { name: 'Scene list' });
+  await expect(list).toBeVisible();
+  const sceneCount = await list.getByRole('button').count();
   expect(sceneCount).toBeGreaterThan(0);
 
   for (let n = 1; n <= sceneCount; n++) {
-    const scene = page.getByRole('article', { name: `Scene ${String(n)} images` });
-    const candidate = scene.getByRole('listitem', { name: `Scene ${String(n)} candidate 1` });
+    await openScene(page, n);
+    const block = page.getByRole('region', { name: `Scene ${String(n)} images` });
+    // The clip step waits for the keyframe.
+    await expect(page.getByRole('region', { name: `Scene ${String(n)} clips` })).toContainText(
+      'The clip step is locked',
+    );
+    // The seeded mock image model is free ($0, never "?"): within the cost threshold, one click.
+    await expect(block).toContainText('Estimated cost: ~$0');
+    await block.getByRole('button', { name: 'Generate keyframe' }).click();
+    await expect(page.getByText('1 image job(s) queued.')).toBeVisible();
+    const candidate = block.getByRole('listitem', { name: `Scene ${String(n)} candidate 1` });
+    await waitAfterReload(page, candidate);
     // The image is streamed through the API from object storage and decodes in the browser.
     const img = candidate.getByRole('img', { name: `Scene ${String(n)} candidate 1` });
-    await expect(img).toBeVisible();
     await expect
       .poll(() => img.evaluate((el) => (el as HTMLImageElement).naturalWidth))
       .toBeGreaterThan(0);
-    await candidate.getByRole('button', { name: 'Approve' }).click();
-    await expect(candidate).toContainText('Approved');
-    await candidate.getByRole('button', { name: 'Use as keyframe' }).click();
-    await expect(scene).toContainText('Keyframe chosen');
+    // The first candidate is selected: approve it as the keyframe in one step.
+    await block.getByRole('button', { name: 'Approve keyframe' }).click();
+    await expect(block).toContainText('Keyframe approved and in use.');
+    await expect(page.getByRole('region', { name: `Scene ${String(n)} clips` })).toContainText(
+      'Approved keyframe',
+    );
   }
-  await expect(page.getByLabel('Keyframe gate')).toHaveText('All scenes have a keyframe');
-  await expect(page.getByRole('tab', { name: /^Keyframes/ })).toContainText(
-    `${String(sceneCount)}/${String(sceneCount)}`,
-  );
+  await expect(page.getByLabel('Content status')).toHaveText('Asset review');
 });
 
 test('editor: voice profile → clips → voice-over (gate 4)', async ({ page }) => {
-  test.setTimeout(180_000);
+  test.setTimeout(240_000);
   await openDemoContent(page, EDITOR, passwordOf('EDITOR'));
 
   // A project voice profile (Settings → Voice profiles) with the seeded mock TTS model.
@@ -171,102 +180,64 @@ test('editor: voice profile → clips → voice-over (gate 4)', async ({ page })
 
   await page.goBack();
   await page.reload();
-  // Every scene has a keyframe: the workspace opens on the clips tab.
-  await expect(page.getByRole('tab', { name: /^Clips/ })).toHaveAttribute('aria-selected', 'true');
-  const clips = page.getByLabel('Scene clip controls');
-  await expect(clips).toBeVisible();
-
-  // The editor may pick any enabled video model; the default is the task route.
-  const modelSelect = clips.getByLabel('Model');
-  await expect(modelSelect).toHaveValue('');
-  await expect(modelSelect).toContainText('Mock video clips');
-  // The estimate (billed seconds, retention) is behind the price on the button (R-D4).
-  const generateClips = clips.getByRole('button', { name: /^Generate clips · ~\$0$/ });
-  await expect(generateClips).toBeVisible();
-  const estimate = clips.getByLabel('Clip estimate');
-  await expect(estimate).toContainText('mock/still-video');
-  await expect(estimate).toContainText('billed as');
-  await expect(estimate).toContainText('keeps prompts and keyframes');
-  const clipScenes = page.getByRole('article', { name: /^Scene \d+ clips$/ });
-  const sceneCount = await clipScenes.count();
+  const list = page.getByRole('region', { name: 'Scene list' });
+  await expect(list).toBeVisible();
+  const sceneCount = await list.getByRole('button').count();
   expect(sceneCount).toBeGreaterThan(0);
-  await generateClips.click();
-  await expect(page.getByText(/clip job\(s\) queued/)).toBeVisible();
-  // The worker submits, polls the mock provider, renders and validates real MP4s (FFmpeg).
-  await expect
-    .poll(
-      async () => {
-        await page.reload();
-        await expect(page.getByLabel('Scene clip controls')).toBeVisible();
-        return page.getByRole('listitem', { name: /^Scene \d+ clip 1$/ }).count();
-      },
-      { timeout: GENERATION_TIMEOUT, intervals: [1_000] },
-    )
-    .toBe(sceneCount);
+
   for (let n = 1; n <= sceneCount; n++) {
-    const scene = page.getByRole('article', { name: `Scene ${String(n)} clips` });
-    const candidate = scene.getByRole('listitem', { name: `Scene ${String(n)} clip 1` });
-    // The clip streams through the API with Range support (seeking). Playwright's Chromium has
-    // no H.264 decoder, so the stream is checked over HTTP instead of decoding it.
+    await openScene(page, n);
+    const clips = page.getByRole('region', { name: `Scene ${String(n)} clips` });
+    // The approved keyframe is the clip input; any enabled video model, default the route.
+    await expect(clips).toContainText('Approved keyframe');
+    const modelSelect = clips.getByLabel('Model');
+    await expect(modelSelect).toHaveValue('');
+    await expect(modelSelect).toContainText('Mock video clips');
+    await expect(clips).toContainText('Estimated cost: ~$0');
+    await expect(clips).toContainText('keeps prompts and keyframes');
+    await clips.getByRole('button', { name: 'Generate clip' }).click();
+    await expect(page.getByText('1 clip job(s) queued.')).toBeVisible();
+    const candidate = clips.getByRole('listitem', { name: `Scene ${String(n)} clip 1` });
+    // The worker submits, polls the mock provider, renders and validates a real MP4 (FFmpeg).
+    await waitAfterReload(page, candidate);
+    // Range-streamed through the API. Playwright's Chromium has no H.264 decoder, so the
+    // stream is checked over HTTP instead of decoding it.
     const src = await candidate.locator('video').getAttribute('src');
     expect(src).toBeTruthy();
     const ranged = await page.request.get(src ?? '', { headers: { range: 'bytes=0-15' } });
     expect(ranged.status()).toBe(206);
     expect(ranged.headers()['content-type']).toBe('video/mp4');
     expect((await ranged.body()).subarray(4, 8).toString('latin1')).toBe('ftyp');
-    await candidate.getByRole('button', { name: 'Approve' }).click();
-    await expect(candidate).toContainText('Approved');
-    await candidate.getByRole('button', { name: 'Use as clip' }).click();
-    await expect(scene).toContainText('Clip chosen');
-  }
-  await expect(page.getByLabel('Clip gate')).toHaveText('All scenes have a clip');
+    await clips.getByRole('button', { name: 'Approve clip' }).click();
+    await expect(clips).toContainText('Clip approved and in use.');
 
-  // Voice-over with the new profile; narration is synthesized by the mock TTS (FFmpeg tone).
-  await openTab(page, /^Voice-over/);
-  const voice = page.getByLabel('Voice-over controls');
-  await voice.getByLabel('Voice profile').selectOption({ label: 'Narrator · mock-a · vi' });
-  const generateVoice = voice.getByRole('button', { name: /^Generate voice-overs · ~\$0$/ });
-  await expect(generateVoice).toBeEnabled();
-  await expect(voice.getByLabel('Voice-over estimate')).toContainText('mock/tone-tts');
-  await generateVoice.click();
-  await expect(page.getByText(/voice-over job\(s\) queued/)).toBeVisible();
-  const voiceScenes = page.getByRole('list', { name: /^Scene \d+ voice-over candidates$/ });
-  // Every fixture scene has voice-over text: one generated candidate each.
-  await expect
-    .poll(
-      async () => {
-        await page.reload();
-        await expect(page.getByLabel('Voice-over controls')).toBeVisible();
-        return voiceScenes.count();
-      },
-      { timeout: GENERATION_TIMEOUT, intervals: [1_000] },
-    )
-    .toBe(sceneCount);
-  const withAudio = await voiceScenes.count();
-  for (let i = 0; i < withAudio; i++) {
-    const candidate = voiceScenes.nth(i).getByRole('listitem').first();
-    const audio = candidate.locator('audio');
+    // Voice-over with the new profile, synthesized by the mock TTS (FFmpeg tone).
+    const voice = page.getByRole('region', { name: `Scene ${String(n)} voice-over` });
+    const profile = voice.getByLabel('Voice profile');
+    if ((await profile.inputValue()) === '') {
+      await profile.selectOption({ label: 'Narrator · mock-a · vi' });
+      await expect(profile).not.toHaveValue('');
+    }
+    await expect(voice).toContainText('Estimated cost: ~$0');
+    await voice.getByRole('button', { name: 'Generate voice-over' }).click();
+    await expect(page.getByText('1 voice-over job(s) queued.')).toBeVisible();
+    const audioList = voice.getByRole('list', { name: `Scene ${String(n)} voice-over candidates` });
+    await waitAfterReload(page, audioList);
+    const audio = audioList.getByRole('listitem').first().locator('audio');
     await expect
       .poll(() => audio.evaluate((el) => (el as HTMLAudioElement).duration), { timeout: 15_000 })
       .toBeGreaterThan(0);
-    await candidate.getByRole('button', { name: 'Approve' }).click();
-    await candidate.getByRole('button', { name: 'Use as voice-over' }).click();
-    await expect(candidate).toHaveClass(/selected/);
-    await expect(candidate).toContainText('Voice-over');
+    await voice.getByRole('button', { name: 'Approve voice-over' }).click();
+    await expect(voice).toContainText('Voice-over approved and in use.');
   }
-  await expect(page.getByLabel('Voice-over gate')).toHaveText(
-    'Every scene with text has a voice-over',
-  );
+  await expect(list).toContainText(`${String(sceneCount)}/${String(sceneCount)} done`);
 });
 
 test('editor: render → QC → approve (gate 5) → export the package', async ({ page }) => {
   test.setTimeout(240_000);
   await openDemoContent(page, EDITOR, passwordOf('EDITOR'));
   // Every scene has a clip and a voice-over: the workspace opens on the render tab.
-  await expect(page.getByRole('tab', { name: /^Render/ })).toHaveAttribute(
-    'aria-selected',
-    'true',
-  );
+  await expect(page.getByRole('tab', { name: /^Render/ })).toHaveAttribute('aria-selected', 'true');
   const panel = page.getByLabel('Render controls');
   await expect(panel.getByLabel('Render readiness')).toContainText('Ready:');
   await expect(panel).toContainText('upscaled from'); // mock clips are below 1080×1920
@@ -338,16 +309,8 @@ test('viewer: sees the versions but no generate, edit or review controls', async
   await openTab(page, /^Storyboard/);
   await expect(page.getByRole('article', { name: 'Storyboard version 2' })).toBeVisible();
   await noControls();
-  await openTab(page, /^Keyframes/);
-  await expect(page.getByLabel('Keyframe gate')).toHaveText('All scenes have a keyframe');
-  await noControls();
-  await openTab(page, /^Clips/);
-  await expect(page.getByLabel('Clip gate')).toHaveText('All scenes have a clip');
-  await noControls();
-  await openTab(page, /^Voice-over/);
-  await expect(page.getByLabel('Voice-over gate')).toHaveText(
-    'Every scene with text has a voice-over',
-  );
+  await openTab(page, /^Scenes/);
+  await expect(page.getByRole('region', { name: 'Scene list' })).toBeVisible();
   await noControls();
   await openTab(page, /^Render/);
   await expect(page.getByRole('article', { name: 'Render 1' })).toContainText('Current export');
