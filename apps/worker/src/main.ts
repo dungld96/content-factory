@@ -133,6 +133,8 @@ export async function startWorker(
       env.OPENROUTER_IMAGE_TIMEOUT_MS,
       env.MIXROUTE_TIMEOUT_MS,
       env.MIXROUTE_IMAGE_TIMEOUT_MS,
+      // Vercel calls also read their cost afterwards (P7 V3): up to 20 s more.
+      env.AI_GATEWAY_TIMEOUT_MS + 20_000,
     ),
   });
   const images = new ImageService(prisma, catalog, imageProviders, { pixelsOf });

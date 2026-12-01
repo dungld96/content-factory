@@ -22,6 +22,7 @@ import {
 } from '../ai/providers/mixroute-catalog.js';
 import {
   MIXROUTE_PROVIDER_ROW,
+  VERCEL_PROVIDER_ROW,
   OPENROUTER_PROVIDER_ROW,
   RegistryAdminService,
   type ImportOutcome,
@@ -289,12 +290,17 @@ async function seedMockMediaModel(
 export interface AiSeedResult {
   readonly openrouterStatus: string;
   readonly mixrouteStatus: string;
+  readonly vercelStatus: string;
   readonly models: readonly ImportOutcome[];
 }
 
 export async function seedAiRegistry(
   prisma: PrismaClient,
-  options: { openrouterConfigured: boolean; mixrouteConfigured?: boolean },
+  options: {
+    openrouterConfigured: boolean;
+    mixrouteConfigured?: boolean;
+    vercelConfigured?: boolean;
+  },
 ): Promise<AiSeedResult> {
   const provider = await prisma.aiProvider.upsert({
     where: { key: OPENROUTER_PROVIDER_ROW.key },
@@ -522,9 +528,17 @@ export async function seedAiRegistry(
       },
     )),
   );
+  // P7: the Vercel AI Gateway row only; its models are imported from Settings (public list with
+  // prices), all disabled until reviewed.
+  const vercel = await prisma.aiProvider.upsert({
+    where: { key: VERCEL_PROVIDER_ROW.key },
+    create: { ...VERCEL_PROVIDER_ROW, status: options.vercelConfigured ? 'enabled' : 'disabled' },
+    update: {},
+  });
   return {
     openrouterStatus: provider.status,
     mixrouteStatus: mixroute.status,
+    vercelStatus: vercel.status,
     models: [...models, ...imageModels, ...mediaModels, ...mixrouteModels],
   };
 }

@@ -44,6 +44,7 @@ import {
   planMixRouteImageImport,
   planMixRouteTextImport,
 } from '../providers/mixroute-catalog.js';
+import { planVercelImport, vercelCatalogUrl } from '../providers/vercel-catalog.js';
 import {
   GatewayChoiceError,
   planGatewaySwitch,
@@ -54,6 +55,7 @@ import {
 import {
   MIXROUTE_PROVIDER_ROW,
   RegistryAdminError,
+  VERCEL_PROVIDER_ROW,
   RegistryAdminService,
   supportsZeroDataRetention,
   type ImportOutcome,
@@ -218,6 +220,7 @@ export class RegistrySettingsService {
   ): Promise<ImportAiModelsResponseDto> {
     requireOperator(this.env, actor);
     if (input.gateway === 'mixroute') return this.importMixRouteModels(actor, input);
+    if (input.gateway === 'vercel') return this.importVercelModels(actor, input);
     const baseUrl = this.env.OPENROUTER_BASE_URL;
     const keys = [...new Set(input.modelKeys)];
     const by = { actorId: actor.userId };
@@ -334,6 +337,75 @@ export class RegistrySettingsService {
     let outcomes: ImportOutcome[] = [];
     await this.wrap(async () => {
       outcomes = await apply();
+    });
+    return {
+      applied: true,
+      entries: previews.map((p) => {
+        const o = outcomes.find((x) => x.modelKey === p.modelKey);
+        return {
+          ...p,
+          action: o?.action ?? null,
+          newPrices: o?.newPrices ?? null,
+          detail: o ? [...o.detail] : [],
+        };
+      }),
+    };
+  }
+
+  /**
+   * P7: previews or applies an import from Vercel AI Gateway's public model list (text models in
+   * P7a; no key, no cost). Prices are recorded as published (`official_api`, USD per token) after
+   * the unit check; new models start disabled.
+   */
+  private async importVercelModels(
+    actor: Actor,
+    input: ImportAiModelsRequest,
+  ): Promise<ImportAiModelsResponseDto> {
+    if (input.catalog !== 'llm') {
+      throw new ApiError({
+        status: HttpStatus.UNPROCESSABLE_ENTITY,
+        code: ApiErrorCode.ValidationFailed,
+        message: 'Vercel AI Gateway image, video and voice models are not available yet (P7b).',
+      });
+    }
+    const baseUrl = this.env.AI_GATEWAY_BASE_URL;
+    const keys = [...new Set(input.modelKeys)];
+    let plan: Awaited<ReturnType<typeof planVercelImport>>;
+    try {
+      plan = await planVercelImport(baseUrl, keys);
+    } catch (error) {
+      throw new ApiError({
+        status: HttpStatus.BAD_GATEWAY,
+        code: ApiErrorCode.CatalogUnavailable,
+        message: `The Vercel AI Gateway model list could not be used: ${error instanceof Error ? error.message : 'unknown error'}`,
+      });
+    }
+    const previews = plan.map((e) =>
+      e.ok
+        ? {
+            modelKey: e.modelKey,
+            ok: true,
+            summary: `${e.model.prices.map((p) => `${p.metric}${p.minPromptTokens ? `≥${String(p.minPromptTokens)}` : ''} = ${p.sourceValue}`).join(', ')}; parameters: ${e.model.supportedParameters.join(', ')}`,
+            warnings: [...e.model.warnings],
+            reason: null,
+          }
+        : { modelKey: e.modelKey, ok: false, summary: null, warnings: [], reason: e.reason },
+    );
+    if (!input.apply) {
+      return {
+        applied: false,
+        entries: previews.map((p) => ({ ...p, action: null, newPrices: null, detail: [] })),
+      };
+    }
+    let outcomes: ImportOutcome[] = [];
+    await this.wrap(async () => {
+      outcomes = await this.admin.applyOpenRouterImport(plan, {
+        ...(input.tier ? { tier: input.tier } : {}),
+        sourceUrl: vercelCatalogUrl(baseUrl),
+        by: { actorId: actor.userId },
+        provider: VERCEL_PROVIDER_ROW,
+        priceSource: 'official_api',
+      });
     });
     return {
       applied: true,

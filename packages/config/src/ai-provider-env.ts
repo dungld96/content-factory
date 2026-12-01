@@ -62,6 +62,21 @@ export const aiProviderEnvShape = {
   MIXROUTE_TIMEOUT_MS: z.coerce.number().int().min(1_000).max(600_000).default(120_000),
   /** Per image call (synchronous; Seedream can take minutes). */
   MIXROUTE_IMAGE_TIMEOUT_MS: z.coerce.number().int().min(1_000).max(600_000).default(240_000),
+  /**
+   * Vercel AI Gateway API key (P7; `docs/design/p7/vercel-ai-gateway-verification.md`), Vercel's
+   * documented variable name. Its format is not documented, so only its length is checked.
+   * Optional: when unset the `vercel` gateway reports `configured: false`.
+   */
+  AI_GATEWAY_API_KEY: z.preprocess(
+    emptyAsUndefined,
+    z.string().trim().min(16, 'must be a Vercel AI Gateway API key').optional(),
+  ),
+  /** Default: the official API. Must be https in production; tests use a local fixture server. */
+  AI_GATEWAY_BASE_URL: urlWithProtocol(['https:', 'http:'], 'AI_GATEWAY_BASE_URL').default(
+    'https://ai-gateway.vercel.sh/v1',
+  ),
+  /** Per text call in milliseconds (the cost lookup after it has its own short ceiling). */
+  AI_GATEWAY_TIMEOUT_MS: z.coerce.number().int().min(1_000).max(600_000).default(120_000),
 };
 
 export type AiProviderEnv = z.output<z.ZodObject<typeof aiProviderEnvShape>>;
@@ -83,7 +98,11 @@ export function checkAiProviderEnv(
     }
   }
   if (env.NODE_ENV === 'production') {
-    for (const key of ['OPENROUTER_BASE_URL', 'MIXROUTE_BASE_URL'] as const) {
+    for (const key of [
+      'OPENROUTER_BASE_URL',
+      'MIXROUTE_BASE_URL',
+      'AI_GATEWAY_BASE_URL',
+    ] as const) {
       if (!env[key].startsWith('https:')) {
         ctx.addIssue({ code: 'custom', path: [key], message: 'must use https in production' });
       }

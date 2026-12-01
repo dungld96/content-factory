@@ -32,6 +32,35 @@ const CATALOG = {
   ],
 };
 
+/** Vercel AI Gateway's public model list (P7), as read on 2026-12-01. */
+const VERCEL_MODELS = {
+  object: 'list',
+  data: [
+    {
+      id: 'anthropic/claude-haiku-5.5',
+      name: 'Claude Haiku 5.5',
+      type: 'language',
+      context_window: 200000,
+      max_tokens: 64000,
+      modalities: { input: ['text', 'image', 'pdf'], output: ['text'] },
+      pricing: {
+        input: '0.0000001',
+        input_tiers: [
+          { cost: '0.0000001', min: 0, max: 100001 },
+          { cost: '0.0000005', min: 100001 },
+        ],
+        output: '0.0000005',
+      },
+    },
+    {
+      id: 'google/gemini-3.5-flash-lite',
+      type: 'language',
+      pricing: { input: '0.0000003', output: '0.0000025' },
+    },
+    { id: 'bytedance/seedream-5.5', type: 'image', pricing: { image: '0.035' } },
+  ],
+};
+
 let catalog: Server;
 let api: AuthTestApp;
 let db: pg.Client;
@@ -40,6 +69,11 @@ let as: ReturnType<typeof actAs>;
 
 beforeAll(async () => {
   catalog = createServer((req, res) => {
+    if (req.url === '/vercel/v1/models') {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify(VERCEL_MODELS));
+      return;
+    }
     if (req.url?.startsWith('/api/v1/models')) {
       res.writeHead(200, { 'content-type': 'application/json' });
       res.end(JSON.stringify(CATALOG));
@@ -59,6 +93,7 @@ beforeAll(async () => {
     {
       OPERATOR_EMAILS: emailOf('owner'),
       OPENROUTER_BASE_URL: `http://127.0.0.1:${String(port)}/api/v1`,
+      AI_GATEWAY_BASE_URL: `http://127.0.0.1:${String(port)}/vercel/v1`,
     },
     { llmProviders: new Map([['mock', new MockLlmProvider({ providerKey: 'mock' })]]) },
   );
@@ -143,5 +178,57 @@ describe('model import (P1d)', () => {
       502,
       'CATALOG_UNAVAILABLE',
     ]);
+  });
+});
+
+describe('Vercel AI Gateway import (P7a)', () => {
+  it('imports text models from Vercel’s public list, disabled, with tiered prices from the API', async () => {
+    const body = {
+      gateway: 'vercel',
+      catalog: 'llm',
+      modelKeys: ['anthropic/claude-haiku-5.5', 'bytedance/seedream-5.5', 'acme/missing'],
+      tier: 'economy',
+    };
+    const preview = importAiModelsResponseSchema.parse(
+      (await as('owner', 'POST', '/ai/models/import', { body: { ...body, apply: false } })).json,
+    );
+    expect(preview.entries.map((e) => [e.modelKey, e.ok, e.reason])).toEqual([
+      ['anthropic/claude-haiku-5.5', true, null],
+      ['bytedance/seedream-5.5', false, 'not a text model (type image); P7a imports text only'],
+      ['acme/missing', false, 'not in Vercel’s model list'],
+    ]);
+    expect(preview.entries[0]?.summary).toContain('input_tokens≥100001 = 0.0000005');
+
+    const applied = importAiModelsResponseSchema.parse(
+      (await as('owner', 'POST', '/ai/models/import', { body: { ...body, apply: true } })).json,
+    );
+    expect(applied.entries[0]?.action).toBe('created');
+    const model = await prisma.aiModel.findFirstOrThrow({
+      where: { modelKey: 'anthropic/claude-haiku-5.5', provider: { key: 'vercel' } },
+      include: { prices: true, provider: true },
+    });
+    expect(model.status).toBe('disabled');
+    expect(model.provider.kind).toBe('gateway');
+    expect(
+      model.prices
+        .map((p) => [p.metric, p.minPromptTokens, p.source, p.unitPrice.toString()])
+        .sort(),
+    ).toEqual([
+      ['input_tokens', 0, 'official_api', '1e-7'],
+      ['input_tokens', 100001, 'official_api', '5e-7'],
+      ['output_tokens', 0, 'official_api', '5e-7'],
+    ]);
+  });
+
+  it('offers text models only for Vercel in P7a', async () => {
+    const res = await as('owner', 'POST', '/ai/models/import', {
+      body: {
+        gateway: 'vercel',
+        catalog: 'image',
+        modelKeys: ['bytedance/seedream-5.5'],
+        apply: false,
+      },
+    });
+    expect(res.status).toBe(422);
   });
 });

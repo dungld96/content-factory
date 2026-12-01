@@ -20,6 +20,10 @@
     "./mixroute": {
       "types": "./dist/mixroute/index.d.ts",
       "default": "./dist/mixroute/index.js"
+    },
+    "./vercel": {
+      "types": "./dist/vercel/index.d.ts",
+      "default": "./dist/vercel/index.js"
     }
   },
   "files": [

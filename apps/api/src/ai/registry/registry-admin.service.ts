@@ -39,6 +39,17 @@ export const MIXROUTE_PROVIDER_ROW = {
     'OpenAI-compatible gateway (text, Seedream images in P5a). Reports no per-call cost: calls are recorded at the registry estimate. No per-request zero-data-retention routing; upstream providers apply their own data policies.',
 } as const;
 
+/** Vercel AI Gateway row (P7; docs/design/p7/vercel-ai-gateway-verification.md). */
+export const VERCEL_PROVIDER_ROW = {
+  key: 'vercel',
+  name: 'Vercel AI Gateway',
+  kind: 'gateway',
+  termsUrl: 'https://vercel.com/legal/terms',
+  dataPolicyUrl: 'https://vercel.com/docs/ai-gateway/security-and-compliance/zdr',
+  notes:
+    'OpenAI-compatible gateway (text in P7a). Provider list prices, no markup; each call’s cost is read from GET /v1/generation (estimate when not ready in time). Per-request zero data retention and no-training options.',
+} as const;
+
 /**
  * Gateways that can restrict a call to zero-data-retention endpoints (M4 decision G9). MixRoute
  * cannot (P5 decision G5): a ZDR route never moves to it.

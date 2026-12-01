@@ -14,17 +14,19 @@ import { errorText, mutate } from '@/lib/api-client';
 import { countedLines } from '@/lib/format';
 
 const CATALOGS = ['llm', 'image', 'video', 'tts'] as const;
-const GATEWAYS = ['openrouter', 'mixroute'] as const;
-/** MixRoute's curated catalog covers text and image models only (P5a). */
+const GATEWAYS = ['openrouter', 'mixroute', 'vercel'] as const;
+/** MixRoute's curated catalog covers text and image models only (P5a); Vercel text only (P7a). */
 const GATEWAY_CATALOGS: Readonly<
   Record<(typeof GATEWAYS)[number], readonly (typeof CATALOGS)[number][]>
 > = {
   openrouter: CATALOGS,
   mixroute: ['llm', 'image'],
+  vercel: ['llm'],
 };
 const PLACEHOLDER: Readonly<Record<(typeof GATEWAYS)[number], string>> = {
   openrouter: 'google/gemini-3.5-flash-lite',
   mixroute: 'gemini-3.5-flash-lite',
+  vercel: 'google/gemini-3.5-flash-lite',
 };
 
 const METRICS = [
@@ -165,7 +167,13 @@ export function ImportModelsPanel(props: { readonly known: readonly string[] }) 
           <label className="field import-keys">
             {t('import.keys')}{' '}
             <span className="hint">
-              {t(gateway === 'mixroute' ? 'import.keysHintMixroute' : 'import.keysHint')}
+              {t(
+                gateway === 'mixroute'
+                  ? 'import.keysHintMixroute'
+                  : gateway === 'vercel'
+                    ? 'import.keysHintVercel'
+                    : 'import.keysHint',
+              )}
             </span>
             <textarea
               className="input"

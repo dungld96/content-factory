@@ -88,9 +88,14 @@ export default defineConfig(
         {
           patterns: [
             {
-              group: ['@acf/ai-core/*', '!@acf/ai-core/openrouter', '!@acf/ai-core/mixroute'],
+              group: [
+                '@acf/ai-core/*',
+                '!@acf/ai-core/openrouter',
+                '!@acf/ai-core/mixroute',
+                '!@acf/ai-core/vercel',
+              ],
               message:
-                'Only the vendor adapter subpaths (openrouter, mixroute) may be imported here.',
+                'Only the vendor adapter subpaths (openrouter, mixroute, vercel) may be imported here.',
             },
           ],
         },

@@ -63,6 +63,7 @@ describe('seed (S1)', () => {
       ['mixroute', 'gateway', 'disabled'], // P5
       ['mock', 'mock', 'enabled'],
       ['openrouter', 'gateway', 'disabled'],
+      ['vercel', 'gateway', 'disabled'], // P7
     ]);
     const rows = await prisma.aiModel.findMany({ include: { provider: true } });
     expect(
@@ -110,6 +111,7 @@ describe('GET /ai/providers', () => {
       ['mixroute', false],
       ['mock', false],
       ['openrouter', false],
+      ['vercel', false],
     ]);
   });
 

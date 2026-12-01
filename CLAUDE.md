@@ -173,6 +173,20 @@ integration and E2E (EN, VI, phone) pass.
 P5a implemented: text + Seedream image adapters (`@acf/ai-core/mixroute`), curated catalog,
 Settings › AI › Switch gateway, `MIXROUTE_API_KEY`. P5b (Seedance video) waits for review.
 
+**2026-12-01 P6 — shared asset library (ADR-0024):** design package
+`docs/design/P6-design-review-package.md` (F1–F8, approved). Uploads are library assets
+(`project_id NULL`, one folder each; system folder Uncategorized, labelled "Chưa phân loại" in VI)
+usable by every project; production outputs stay in their project ("Save to Library" copies).
+Folders replace collections. Every signed-in account has full rights on the library until
+permissions are redesigned. The Library shows no review status. P6a–P6c implemented.
+
+**2026-12-01 P7 — third gateway Vercel AI Gateway:** design package
+`docs/design/P7-design-review-package.md` (V1–V8, approved; facts in
+`docs/design/p7/vercel-ai-gateway-verification.md`). P7a implemented: text adapter
+(`@acf/ai-core/vercel`), cost read per call from `GET /v1/generation` (estimate when not ready),
+ZDR options, `/credits` key check, import from Vercel's public model list, `AI_GATEWAY_API_KEY`.
+P7b (images) waits for a budget-capped paid smoke call. No live call made yet.
+
 Open items:
 - Off-server backups wait for the backup destination (rclone remote).
 - The paid image benchmark (G2) waits for an OpenRouter API key.

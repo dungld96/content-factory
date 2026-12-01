@@ -129,7 +129,12 @@ import { RegistryService } from './registry/registry.service.js';
         env: ApiEnv,
       ) =>
         new LlmService(prisma.client, catalog, providers, {
-          providerTimeoutMs: Math.max(env.OPENROUTER_TIMEOUT_MS, env.MIXROUTE_TIMEOUT_MS),
+          // Vercel calls also read their cost afterwards (P7 V3): up to 20 s more.
+          providerTimeoutMs: Math.max(
+            env.OPENROUTER_TIMEOUT_MS,
+            env.MIXROUTE_TIMEOUT_MS,
+            env.AI_GATEWAY_TIMEOUT_MS + 20_000,
+          ),
         }),
     },
     RegistryService,

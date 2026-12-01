@@ -243,8 +243,13 @@ export type AiProviderKeyCheckDto = z.infer<typeof aiProviderKeyCheckSchema>;
 
 // --- P1d: model import and prices over HTTP (operators) ---------------------------------------
 
-/** Gateways with an import catalog (P5): OpenRouter's public API, MixRoute's curated list. */
-export const aiGatewayKeySchema = z.enum(['openrouter', 'mixroute']).meta({ id: 'AiGatewayKey' });
+/**
+ * Gateways with an import catalog: OpenRouter's public API, MixRoute's curated list (P5), Vercel AI
+ * Gateway's public model list (P7; text models in P7a).
+ */
+export const aiGatewayKeySchema = z
+  .enum(['openrouter', 'mixroute', 'vercel'])
+  .meta({ id: 'AiGatewayKey' });
 export type AiGatewayKey = z.infer<typeof aiGatewayKeySchema>;
 
 export const importAiModelsRequestSchema = z
@@ -269,7 +274,7 @@ export const importAiModelsRequestSchema = z
     apply: z.boolean(),
   })
   .superRefine((v, ctx) => {
-    if (v.gateway !== 'openrouter') return;
+    if (v.gateway !== 'openrouter' && v.gateway !== 'vercel') return;
     v.modelKeys.forEach((key, i) => {
       if (!key.includes('/')) {
         ctx.addIssue({ code: 'custom', path: ['modelKeys', i], message: 'author/slug' });

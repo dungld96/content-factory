@@ -2,6 +2,7 @@
 import type { LlmProvider } from '@acf/ai-core';
 import { MIXROUTE_PROVIDER_KEY, MixRouteLlmProvider } from '@acf/ai-core/mixroute';
 import { OPENROUTER_PROVIDER_KEY, OpenRouterLlmProvider } from '@acf/ai-core/openrouter';
+import { VERCEL_PROVIDER_KEY, VercelLlmProvider } from '@acf/ai-core/vercel';
 import type { AiProviderEnv } from '@acf/config';
 
 /**
@@ -30,6 +31,16 @@ export function createLlmProviders(env: AiProviderEnv): ReadonlyMap<string, LlmP
         apiKey: env.MIXROUTE_API_KEY,
         baseUrl: env.MIXROUTE_BASE_URL,
         timeoutMs: env.MIXROUTE_TIMEOUT_MS,
+      }),
+    );
+  }
+  if (env.AI_GATEWAY_API_KEY !== undefined) {
+    providers.set(
+      VERCEL_PROVIDER_KEY,
+      new VercelLlmProvider({
+        apiKey: env.AI_GATEWAY_API_KEY,
+        baseUrl: env.AI_GATEWAY_BASE_URL,
+        timeoutMs: env.AI_GATEWAY_TIMEOUT_MS,
       }),
     );
   }

@@ -2,6 +2,7 @@
 import type { KeyCheckResult } from '@acf/ai-core';
 import { checkMixRouteKey, MIXROUTE_PROVIDER_KEY } from '@acf/ai-core/mixroute';
 import { checkOpenRouterKey, OPENROUTER_PROVIDER_KEY } from '@acf/ai-core/openrouter';
+import { checkVercelKey, VERCEL_PROVIDER_KEY } from '@acf/ai-core/vercel';
 import type { AiProviderEnv } from '@acf/config';
 
 export type KeyCheck = (signal?: AbortSignal) => Promise<KeyCheckResult>;
@@ -23,6 +24,19 @@ export function createKeyChecks(env: AiProviderEnv): ReadonlyMap<string, KeyChec
     checks.set(MIXROUTE_PROVIDER_KEY, (signal) =>
       checkMixRouteKey(
         { apiKey: mixRouteKey, baseUrl: env.MIXROUTE_BASE_URL, timeoutMs: env.MIXROUTE_TIMEOUT_MS },
+        signal,
+      ),
+    );
+  }
+  const vercelKey = env.AI_GATEWAY_API_KEY;
+  if (vercelKey !== undefined) {
+    checks.set(VERCEL_PROVIDER_KEY, (signal) =>
+      checkVercelKey(
+        {
+          apiKey: vercelKey,
+          baseUrl: env.AI_GATEWAY_BASE_URL,
+          timeoutMs: env.AI_GATEWAY_TIMEOUT_MS,
+        },
         signal,
       ),
     );
