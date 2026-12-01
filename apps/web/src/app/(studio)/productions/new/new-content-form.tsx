@@ -22,7 +22,7 @@ import { AssetPicker } from '@/components/asset-picker';
 import { useT } from '@/components/i18n-provider';
 import { Icon } from '@/components/icon';
 import { toast } from '@/components/toast';
-import { errorText, mutate, uploadImage } from '@/lib/api-client';
+import { errorText, mutate, uploadToLibrary } from '@/lib/api-client';
 import { assetContentUrl } from '@/lib/asset-url';
 import { platformOptions } from '@/lib/format';
 import type { MessageKey } from '@/lib/i18n';
@@ -295,7 +295,7 @@ function NewContentFormInner(props: {
     const file = files?.[0];
     if (!file || !draft || !project) return;
     setUploading(true);
-    const r = await uploadImage<AssetDto>(project.id, file, { assetType: 'reference' });
+    const r = await uploadToLibrary<AssetDto>(file, { assetType: 'reference' });
     setUploading(false);
     if (fileInput.current) fileInput.current.value = '';
     if (!r.ok || !r.data) {

@@ -58,13 +58,17 @@ export const ALL_TABLES = [
   'provider_circuits',
   'provider_circuit_events',
   'ai_registry_events',
-  'asset_collection_items',
-  'asset_collections',
+  'library_folders',
 ] as const;
 
 /** Empties every table. Must run as the migrator (the app role has no TRUNCATE). */
 export async function truncateAll(migrator: pg.Client): Promise<void> {
   await migrator.query(`TRUNCATE ${ALL_TABLES.join(', ')} RESTART IDENTITY CASCADE`);
+  // P6: the system folder is created by the migration; put it back like a fresh database.
+  await migrator.query(
+    `INSERT INTO library_folders (id, name, system_key, updated_at)
+     VALUES (gen_random_uuid(), 'Uncategorized', 'uncategorized', now())`,
+  );
 }
 
 /** PostgreSQL SQLSTATE of a `pg` error, or undefined. */

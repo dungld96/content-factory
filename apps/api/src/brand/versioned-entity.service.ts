@@ -268,8 +268,8 @@ export class VersionedEntityService {
   }
 
   /**
-   * New references must be active assets of the same project. (Drafts may keep an asset that
-   * is archived later; approval then refuses them: decision U4.)
+   * New references must be active library assets (P6) or assets of the same project. (Drafts may
+   * keep an asset that is archived later; approval then refuses them: decision U4.)
    */
   private async assertAssetsUsable(
     db: Db,
@@ -279,7 +279,8 @@ export class VersionedEntityService {
     if (assetIds.length === 0) return;
     const rows = await db.$queryRaw<{ id: string; archived_at: Date | null }[]>`
       SELECT id, archived_at FROM assets
-       WHERE project_id = ${projectId}::uuid AND id = ANY (${[...assetIds]}::uuid[])`;
+       WHERE (project_id = ${projectId}::uuid OR project_id IS NULL)
+         AND id = ANY (${[...assetIds]}::uuid[])`;
     if (rows.length !== new Set(assetIds).size) throw referenceNotFound('asset');
     if (rows.some((r) => r.archived_at !== null)) {
       throw conflict(ApiErrorCode.AssetArchived, 'An asset is archived and cannot be referenced.');

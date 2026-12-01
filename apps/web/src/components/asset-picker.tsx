@@ -2,14 +2,15 @@
 
 import { useEffect, useRef, useState } from 'react';
 
-import type { AssetDto, CollectionListDto, Page } from '@acf/contracts';
+import type { AssetDto, LibraryFolderListDto, Page } from '@acf/contracts';
 
 import { Icon } from '@/components/icon';
 import { Modal } from '@/components/modal';
-import { ApprovalPill } from '@/components/status-pill';
-import { fetchJson, mutate, uploadImage } from '@/lib/api-client';
+import { fetchJson, uploadToLibrary } from '@/lib/api-client';
 import { assetContentUrl } from '@/lib/asset-url';
+import { folderLabel } from '@/lib/library';
 import { mediaTypeLabel } from '@/lib/media-labels';
+import { uploadMany } from '@/lib/upload-many';
 import { useLocale, useT } from '@/components/i18n-provider';
 
 const PAGE = 48;
@@ -20,11 +21,14 @@ export const assetName = (a: AssetDto) =>
 /** An asset can be bound to production: active and not rejected (P2b L2). */
 export const selectable = (a: AssetDto) => a.archivedAt === null && a.approvalStatus !== 'rejected';
 
+/** Library asset types (P6): uploads and saved copies. */
+const LIBRARY_TYPES = new Set<AssetDto['assetType']>(['reference', 'image', 'video', 'audio']);
+
 /**
- * Chooses Library assets (P2b design L2, P2c). Filter by collection and pick all of a
- * collection at once; "Add to Library" uploads reference images into the Library (and the open
- * collection) through the normal upload path, so they can be chosen at once. Returns asset IDs;
- * the caller stores them through its versioned API.
+ * Chooses assets for production (P2b L2, P2c, P6). Two sources: the shared Library (filtered by
+ * folder; every project may use it) and this project's own assets. "Add to Library" uploads
+ * reference images into the open folder (else Uncategorized) through the normal upload path, so
+ * they can be chosen at once. Returns asset IDs; the caller stores them through its versioned API.
  */
 export function AssetPicker(props: {
   readonly projectId: string;
@@ -39,9 +43,10 @@ export function AssetPicker(props: {
 }) {
   const t = useT();
   const locale = useLocale();
+  const [source, setSource] = useState<'library' | 'project'>('library');
   const [q, setQ] = useState('');
-  const [collectionId, setCollectionId] = useState('');
-  const [collections, setCollections] = useState<CollectionListDto['data']>([]);
+  const [folderId, setFolderId] = useState('');
+  const [folders, setFolders] = useState<LibraryFolderListDto['data']>([]);
   const [assets, setAssets] = useState<AssetDto[] | null>(null);
   const [chosen, setChosen] = useState<string[]>([...props.selected]);
   const [reload, setReload] = useState(0);
@@ -53,22 +58,28 @@ export function AssetPicker(props: {
   useEffect(() => {
     if (!props.open) return;
     let live = true;
-    void fetchJson<CollectionListDto>(`/projects/${props.projectId}/collections`).then((c) => {
-      if (live) setCollections(c?.data ?? []);
+    void fetchJson<LibraryFolderListDto>('/library/folders').then((f) => {
+      if (live) setFolders(f?.data ?? []);
     });
     return () => {
       live = false;
     };
-  }, [props.open, props.projectId]);
+  }, [props.open, reload]);
 
   useEffect(() => {
     if (!props.open) return;
     let live = true;
-    const queries = props.types.map((t) => {
-      const query = new URLSearchParams({ limit: String(PAGE), assetType: t });
+    const types =
+      source === 'library' ? props.types.filter((x) => LIBRARY_TYPES.has(x)) : props.types;
+    const queries = types.map((type) => {
+      const query = new URLSearchParams({ limit: String(PAGE), assetType: type });
       if (q.trim()) query.set('q', q.trim());
-      if (collectionId) query.set('collectionId', collectionId);
-      return fetchJson<Page<AssetDto>>(`/projects/${props.projectId}/assets?${query.toString()}`);
+      if (source === 'library' && folderId) query.set('folderId', folderId);
+      return fetchJson<Page<AssetDto>>(
+        source === 'library'
+          ? `/library/assets?${query.toString()}`
+          : `/projects/${props.projectId}/assets?${query.toString()}`,
+      );
     });
     void Promise.all(queries).then((pages) => {
       if (!live) return;
@@ -79,7 +90,7 @@ export function AssetPicker(props: {
     return () => {
       live = false;
     };
-  }, [props.open, props.projectId, props.types, q, collectionId, reload]);
+  }, [props.open, props.projectId, props.types, source, q, folderId, reload]);
 
   function toggle(id: string) {
     setChosen((prev) =>
@@ -102,33 +113,37 @@ export function AssetPicker(props: {
     if (!files || files.length === 0) return;
     setUploading(true);
     setError(null);
-    const added: string[] = [];
-    for (const f of Array.from(files)) {
-      const r = await uploadImage<AssetDto>(props.projectId, f, {
+    // Several files at once (UPLOAD_CONCURRENCY), into the open folder (else Uncategorized).
+    const outcomes = await uploadMany(Array.from(files), async (f) => {
+      const r = await uploadToLibrary<AssetDto>(f, {
         assetType: 'reference',
         label: f.name.replace(/\.[a-z0-9]+$/i, ''),
+        ...(folderId ? { folderId } : {}),
       });
-      if (!r.ok || !r.data) {
-        setError(
-          t('picker.failed', { name: f.name, message: r.message ?? t('picker.uploadFailed') }),
-        );
-        continue;
-      }
-      added.push(r.data.id);
-      if (collectionId) {
-        const link = await mutate('PUT', `/collections/${collectionId}/assets/${r.data.id}`);
-        if (!link.ok) setError(t('picker.notInCollection', { name: f.name }));
-      }
-    }
+      return r.ok && r.data
+        ? { id: r.data.id, problem: null }
+        : {
+            id: null,
+            problem: t('picker.failed', {
+              name: f.name,
+              message: r.message ?? t('picker.uploadFailed'),
+            }),
+          };
+    });
+    const added = outcomes.flatMap((o) => (o.result.id ? [o.result.id] : []));
+    const problems = outcomes.flatMap((o) => (o.result.problem ? [o.result.problem] : []));
+    if (problems.length > 0) setError(problems.join(' '));
     setUploading(false);
     if (file.current) file.current.value = '';
     if (added.length > 0) {
+      setSource('library');
       setChosen((prev) => (props.multiple ? [...prev, ...added] : added.slice(-1)));
       setReload((n) => n + 1);
     }
   }
 
-  const collectionName = collections.find((c) => c.id === collectionId)?.name;
+  const folder = folders.find((f) => f.id === folderId);
+  const folderName = folder ? folderLabel(t, folder) : undefined;
 
   return (
     <Modal
@@ -139,21 +154,35 @@ export function AssetPicker(props: {
     >
       <div className="picker-toolbar">
         <label className="field">
-          {t('picker.collection')}
+          {t('picker.source')}
           <select
-            value={collectionId}
+            value={source}
             onChange={(e) => {
-              setCollectionId(e.target.value);
+              setSource(e.target.value === 'project' ? 'project' : 'library');
             }}
           >
-            <option value="">{t('picker.allAssets')}</option>
-            {collections.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name} ({c.itemCount})
-              </option>
-            ))}
+            <option value="library">{t('picker.sourceLibrary')}</option>
+            <option value="project">{t('picker.sourceProject')}</option>
           </select>
         </label>
+        {source === 'library' && (
+          <label className="field">
+            {t('picker.folder')}
+            <select
+              value={folderId}
+              onChange={(e) => {
+                setFolderId(e.target.value);
+              }}
+            >
+              <option value="">{t('library.allFolders')}</option>
+              {folders.map((f) => (
+                <option key={f.id} value={f.id}>
+                  {folderLabel(t, f)} ({f.itemCount})
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
         <label className="field">
           {t('picker.search')}
           <input
@@ -165,10 +194,9 @@ export function AssetPicker(props: {
             }}
           />
         </label>
-        {props.multiple && collectionId && (
+        {props.multiple && source === 'library' && folderName && (
           <button type="button" className="btn small" onClick={chooseAll}>
-            <Icon name="check" />{' '}
-            {t('picker.chooseAll', { name: collectionName ?? t('picker.theCollection') })}
+            <Icon name="check" /> {t('picker.chooseAll', { name: folderName })}
           </button>
         )}
         {canUpload && (
@@ -191,8 +219,8 @@ export function AssetPicker(props: {
               <Icon name="upload" />{' '}
               {uploading
                 ? t('upload.uploading')
-                : collectionName
-                  ? t('picker.addToCollection', { name: collectionName })
+                : folderName
+                  ? t('picker.addToFolder', { name: folderName })
                   : t('picker.addToLibrary')}
             </button>
           </>
@@ -209,7 +237,11 @@ export function AssetPicker(props: {
         </p>
       ) : assets.length === 0 ? (
         <p className="muted small-text">
-          {collectionId ? t('picker.emptyCollection') : t('picker.emptyProject')}
+          {source === 'project'
+            ? t('picker.emptyProject')
+            : folderId
+              ? t('picker.emptyFolder')
+              : t('picker.emptyLibrary')}
         </p>
       ) : (
         <ul className="asset-grid" aria-label={t('picker.gridLabel')}>
@@ -234,7 +266,6 @@ export function AssetPicker(props: {
                 </span>
                 <span className="asset-meta">
                   <b>{assetName(a)}</b>
-                  <ApprovalPill status={a.approvalStatus} />
                 </span>
               </button>
             </li>

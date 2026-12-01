@@ -24,7 +24,7 @@ import {
   type StoryboardVersionDetailDto,
   type StoryboardVersionDto,
 } from '@acf/contracts';
-import type { ContentItem, TransactionClient } from '@acf/database';
+import { assetUsableBy, type ContentItem, type TransactionClient } from '@acf/database';
 
 import type { Actor } from '../auth/actor.js';
 import { ApiError } from '../common/api-error.js';
@@ -168,7 +168,7 @@ export class ArtifactsService {
   ): Promise<void> {
     if (assetIds.length === 0) return;
     const rows = await this.prisma.client.asset.findMany({
-      where: { id: { in: [...assetIds] }, projectId },
+      where: { id: { in: [...assetIds] }, ...assetUsableBy(projectId) },
       select: { id: true, assetType: true, archivedAt: true, approvalStatus: true },
     });
     const problems = assetIds.flatMap((id, i) => {

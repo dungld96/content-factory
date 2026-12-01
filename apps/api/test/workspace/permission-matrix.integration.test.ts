@@ -563,14 +563,9 @@ const ROWS: Record<string, Row> = {
     path: (f) => `/renders/${f.renderId}/cost-report`,
     expect: [401, 404, 200, 200, 200],
   },
-  // Object storage (M4a). Upload needs editor; any member reads bytes. The fixture asset is
-  // metadata-only, so reading it is 404 ASSET_CONTENT_MISSING once authorized.
-  'POST /projects/:projectId/assets/upload': {
-    method: 'POST',
-    path: (f) => `/projects/${f.projectId}/assets/upload?assetType=reference`,
-    rawBody: () => solidPng(4, 4),
-    expect: [401, 404, 403, 201, 201],
-  },
+  // Object storage (M4a). Any member reads a production asset's bytes. The fixture asset is
+  // metadata-only, so reading it is 404 ASSET_CONTENT_MISSING once authorized. (Uploads go to
+  // the shared library since P6: POST /library/assets/upload.)
   'GET /assets/:assetId/content': {
     method: 'GET',
     path: (f) => `/assets/${f.assetId}/content`,
@@ -655,43 +650,47 @@ const ROWS: Record<string, Row> = {
     path: (f) => `/assets/${f.assetId}/usages`,
     expect: [401, 404, 200, 200, 200],
   },
-  // P2b collections. Changes on an unknown collection are 404 for everyone (members included).
-  'GET /projects/:projectId/collections': {
+  // P6 shared library (ADR-0024): every signed-in account has full rights (F4), so non-members
+  // get the same answer as members. Changes on an unknown folder are 404 for everyone.
+  'GET /library/folders': {
     method: 'GET',
-    path: (f) => `/projects/${f.projectId}/collections`,
-    expect: [401, 404, 200, 200, 200],
+    path: () => '/library/folders',
+    expect: [401, 200, 200, 200, 200],
   },
-  'POST /projects/:projectId/collections': {
+  'POST /library/folders': {
     method: 'POST',
-    path: (f) => `/projects/${f.projectId}/collections`,
-    body: () => ({ name: `Collection ${randomUUID().slice(0, 8)}` }),
-    expect: [401, 404, 403, 201, 201],
+    path: () => '/library/folders',
+    body: () => ({ name: `Folder ${randomUUID().slice(0, 8)}` }),
+    expect: [401, 201, 201, 201, 201],
   },
-  'PATCH /collections/:collectionId': {
+  'PATCH /library/folders/:folderId': {
     method: 'PATCH',
-    path: () => `/collections/${UNKNOWN_ID}`,
+    path: () => `/library/folders/${UNKNOWN_ID}`,
     body: () => ({ name: 'x' }),
     expect: [401, 404, 404, 404, 404],
   },
-  'POST /collections/:collectionId/archive': {
-    method: 'POST',
-    path: () => `/collections/${UNKNOWN_ID}/archive`,
-    expect: [401, 404, 404, 404, 404],
-  },
-  'POST /collections/:collectionId/restore': {
-    method: 'POST',
-    path: () => `/collections/${UNKNOWN_ID}/restore`,
-    expect: [401, 404, 404, 404, 404],
-  },
-  'PUT /collections/:collectionId/assets/:assetId': {
-    method: 'PUT',
-    path: (f) => `/collections/${UNKNOWN_ID}/assets/${f.assetId}`,
-    expect: [401, 404, 404, 404, 404],
-  },
-  'DELETE /collections/:collectionId/assets/:assetId': {
+  'DELETE /library/folders/:folderId': {
     method: 'DELETE',
-    path: (f) => `/collections/${UNKNOWN_ID}/assets/${f.assetId}`,
+    path: () => `/library/folders/${UNKNOWN_ID}`,
     expect: [401, 404, 404, 404, 404],
+  },
+  'GET /library/assets': {
+    method: 'GET',
+    path: () => '/library/assets',
+    expect: [401, 200, 200, 200, 200],
+  },
+  'POST /library/assets/upload': {
+    method: 'POST',
+    path: () => '/library/assets/upload?assetType=reference',
+    rawBody: () => solidPng(4, 4),
+    expect: [401, 201, 201, 201, 201],
+  },
+  // The fixture asset is a metadata-only production asset: 404 ASSET_CONTENT_MISSING for editors.
+  'POST /assets/:assetId/save-to-library': {
+    method: 'POST',
+    path: (f) => `/assets/${f.assetId}/save-to-library`,
+    body: () => ({}),
+    expect: [401, 404, 403, 404, 404],
   },
   'GET /assets/:assetId/inputs': {
     method: 'GET',

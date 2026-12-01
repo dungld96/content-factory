@@ -140,14 +140,14 @@ describe('version asset links', () => {
       'AC002',
     ],
     [
-      'link another project’s asset (composite FK)',
+      'link another project’s asset (P6 usability trigger)',
       `INSERT INTO character_version_assets (project_id, character_version_id, asset_id) VALUES ('${P1}', '${V2}', '${A9}')`,
-      '23503',
+      'AC018',
     ],
     [
-      'use another project’s asset as primary (composite FK)',
+      'use another project’s asset as primary (P6 usability trigger)',
       `UPDATE character_versions SET primary_asset_id = '${A9}' WHERE id = '${V2}'`,
-      '23503',
+      'AC018',
     ],
   ])('rejects: %s', async (_name, sql, code) => {
     expect(await fails(sql)).toBe(code);
@@ -473,31 +473,93 @@ describe('archive-only tables', () => {
   });
 });
 
-describe('asset collections (P2b L5)', () => {
-  const COL = '2c000000-0000-7000-8000-000000000001';
-  it('keep members in the collection project, archive instead of delete', async () => {
+describe('shared library (P6, ADR-0024)', () => {
+  const F1 = '2f000000-0000-7000-8000-000000000001';
+  const F2 = '2f000000-0000-7000-8000-000000000002';
+  const L1 = '2a000000-0000-7000-8000-000000000001';
+  const uncategorized = `(SELECT id FROM library_folders WHERE system_key = 'uncategorized')`;
+  const insertLibrary = (id: string, folder: string, key: string, extra = '', values = '') =>
+    `INSERT INTO assets (id, folder_id, asset_type, source_type, storage_key, mime_type, size_bytes, checksum_sha256, created_by_id, updated_at${extra})
+     VALUES ('${id}', ${folder}, 'reference', 'upload', '${key}', 'image/png', 10, repeat('d', 64), '${U1}', now()${values})`;
+
+  it('has the system folder Uncategorized, which cannot be renamed or deleted', async () => {
+    const { rows } = await app.query<{ name: string }>(
+      `SELECT name FROM library_folders WHERE system_key = 'uncategorized'`,
+    );
+    expect(rows.map((r) => r.name)).toEqual(['Uncategorized']);
+    expect(
+      await fails(`UPDATE library_folders SET name = 'Misc' WHERE system_key = 'uncategorized'`),
+    ).toBe('AC020');
+    expect(await fails(`DELETE FROM library_folders WHERE system_key = 'uncategorized'`)).toBe(
+      'AC020',
+    );
+  });
+
+  it('keeps folder names unique ignoring case, and never empty', async () => {
     await commit(
       app,
-      `INSERT INTO asset_collections (id, project_id, name, created_by_id, updated_at)
-         VALUES ('${COL}', '${P1}', 'Hero shots', '${U1}', now());
-       INSERT INTO asset_collection_items (project_id, collection_id, asset_id, added_by_id)
-         VALUES ('${P1}', '${COL}', '${A1}', '${U1}');`,
+      `INSERT INTO library_folders (id, name, created_by_id, updated_at) VALUES
+         ('${F1}', 'Hero shots', '${U1}', now()), ('${F2}', 'Products', '${U1}', now())`,
     );
-    // An asset of another project cannot join (composite FK).
+    expect(
+      await fails(`INSERT INTO library_folders (id, name, created_by_id, updated_at)
+        VALUES (gen_random_uuid(), '  hero SHOTS ', '${U1}', now())`),
+    ).toBe('AC019');
+    expect(await fails(`UPDATE library_folders SET name = 'products' WHERE id = '${F1}'`)).toBe(
+      'AC019',
+    );
+    expect(await fails(`UPDATE library_folders SET name = '  ' WHERE id = '${F1}'`)).toBe('23514');
+    expect(await fails(`UPDATE library_folders SET system_key = 'x' WHERE id = '${F1}'`)).toBe(
+      'AC020',
+    );
+  });
+
+  it('keeps library and production assets apart (CHECKs)', async () => {
+    await commit(app, insertLibrary(L1, `'${F1}'`, 'library/l1.png'));
+    // Both a project and a folder; neither; a library asset with a content link.
+    expect(
+      await fails(`INSERT INTO assets (id, project_id, folder_id, asset_type, source_type, storage_key, mime_type, size_bytes, checksum_sha256, created_by_id, updated_at)
+        VALUES (gen_random_uuid(), '${P1}', '${F1}', 'reference', 'upload', 'x/both.png', 'image/png', 1, repeat('d', 64), '${U1}', now())`),
+    ).toBe('23514');
+    expect(
+      await fails(insertLibrary('2a000000-0000-7000-8000-0000000000f1', 'NULL', 'x/none.png')),
+    ).toBe('23514');
     expect(
       await fails(
-        `INSERT INTO asset_collection_items (project_id, collection_id, asset_id, added_by_id)
-         VALUES ('${P1}', '${COL}', '${A9}', '${U1}')`,
+        insertLibrary(
+          '2a000000-0000-7000-8000-0000000000f2',
+          `'${F1}'`,
+          'x/src.png',
+          ', source_asset_id',
+          `, '${A1}'`,
+        ),
       ),
-    ).toBe('23503');
-    expect(await fails(`DELETE FROM asset_collections WHERE id = '${COL}'`)).toBe('AC006');
-    expect(await fails(`UPDATE asset_collections SET name = '  ' WHERE id = '${COL}'`)).toBe(
-      '23514',
-    );
-    // Membership is organisational: removing it is allowed.
+    ).toBe('23514');
+    // A production asset never gets a folder; a library asset never gets a project.
+    expect(await fails(`UPDATE assets SET folder_id = '${F1}' WHERE id = '${A1}'`)).toBe('23514');
+    expect(await fails(`UPDATE assets SET project_id = '${P1}' WHERE id = '${L1}'`)).toBe('AC005');
+  });
+
+  it('moves a library asset between folders; a non-empty folder cannot be deleted', async () => {
+    await commit(app, `UPDATE assets SET folder_id = '${F2}' WHERE id = '${L1}'`);
+    expect(await fails(`DELETE FROM library_folders WHERE id = '${F2}'`)).toBe('23503');
+    await commit(app, `UPDATE assets SET folder_id = ${uncategorized} WHERE id = '${L1}'`);
+    await commit(app, `DELETE FROM library_folders WHERE id = '${F2}'`);
+  });
+
+  it('lets any project use a library asset, never another project’s asset', async () => {
+    const V3 = '31000000-0000-7000-8000-000000000003';
     await commit(
       app,
-      `DELETE FROM asset_collection_items WHERE collection_id = '${COL}' AND asset_id = '${A1}'`,
+      `INSERT INTO character_versions (id, project_id, character_id, version, description, primary_asset_id, created_by_id, updated_at)
+         VALUES ('${V3}', '${P1}', '${C1}', 3, 'v3', '${L1}', '${U1}', now());
+       INSERT INTO character_version_assets (project_id, character_version_id, asset_id)
+         VALUES ('${P1}', '${V3}', '${L1}')`,
     );
+    expect(
+      await fails(
+        `INSERT INTO character_version_assets (project_id, character_version_id, asset_id) VALUES ('${P1}', '${V3}', '${A9}')`,
+      ),
+    ).toBe('AC018');
   });
 });

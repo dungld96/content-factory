@@ -26,8 +26,9 @@ import {
   type InspectedAudio,
 } from '@acf/media';
 import {
-  assetObjectKey,
+  libraryObjectKey,
   ImageValidationError,
+  isStoredMimeType,
   inspectImage,
   uuidv7,
   type ByteRange,
@@ -51,43 +52,19 @@ import { ObjectStoreService, storageFailure } from '../infrastructure/object-sto
 import { PrismaService } from '../infrastructure/prisma.service.js';
 import { TransactionRunner } from '../infrastructure/transaction-runner.js';
 import { ProjectAccess } from '../projects/project-access.service.js';
+import { requireAssetAccess, toAssetDto } from './asset-dto.js';
+import { LibraryService } from './library.service.js';
 
 const { sql, empty } = Prisma;
 
-export function toAssetDto(a: Asset): AssetDto {
-  return {
-    id: a.id,
-    projectId: a.projectId,
-    contentItemId: a.contentItemId,
-    assetType: a.assetType,
-    sourceType: a.sourceType,
-    sourceAssetId: a.sourceAssetId,
-    sourceNote: a.sourceNote,
-    storageKey: a.storageKey,
-    mimeType: a.mimeType,
-    sizeBytes: Number(a.sizeBytes), // ≤ 10 GiB by contract: exact as a JS number
-    checksumSha256: a.checksumSha256,
-    width: a.width,
-    height: a.height,
-    durationMs: a.durationMs,
-    originalFilename: a.originalFilename,
-    label: a.label,
-    metadata: a.metadata as Record<string, unknown>,
-    approvalStatus: a.approvalStatus,
-    reviewedById: a.reviewedById,
-    reviewedAt: a.reviewedAt?.toISOString() ?? null,
-    generationJobId: a.generationJobId,
-    storyboardSceneId: a.storyboardSceneId,
-    archivedAt: a.archivedAt?.toISOString() ?? null,
-    createdAt: a.createdAt.toISOString(),
-    updatedAt: a.updatedAt.toISOString(),
-  };
-}
+export { toAssetDto } from './asset-dto.js';
 
 /** Raw lineage rows use snake_case; map them onto the Prisma `Asset` shape. */
 interface AssetRow {
   id: string;
-  project_id: string;
+  project_id: string | null;
+  folder_id: string | null;
+  promoted_from_asset_id: string | null;
   content_item_id: string | null;
   asset_type: Asset['assetType'];
   source_type: Asset['sourceType'];
@@ -118,6 +95,8 @@ interface AssetRow {
 const fromRow = (r: AssetRow): Asset => ({
   id: r.id,
   projectId: r.project_id,
+  folderId: r.folder_id,
+  promotedFromAssetId: r.promoted_from_asset_id,
   contentItemId: r.content_item_id,
   assetType: r.asset_type,
   sourceType: r.source_type,
@@ -144,7 +123,8 @@ const fromRow = (r: AssetRow): Asset => ({
   updatedAt: r.updated_at,
 });
 
-const ASSET_COLUMNS = sql`a.id, a.project_id, a.content_item_id, a.asset_type::text AS asset_type,
+const ASSET_COLUMNS = sql`a.id, a.project_id, a.folder_id, a.promoted_from_asset_id,
+  a.content_item_id, a.asset_type::text AS asset_type,
   a.source_type::text AS source_type, a.source_asset_id, a.source_note, a.storage_key, a.mime_type,
   a.size_bytes, a.checksum_sha256, a.width, a.height, a.duration_ms, a.original_filename, a.label,
   a.metadata, a.approval_status::text AS approval_status, a.reviewed_by_id, a.reviewed_at,
@@ -179,6 +159,7 @@ export class AssetsService {
     private readonly runner: TransactionRunner,
     private readonly access: ProjectAccess,
     private readonly storage: ObjectStoreService,
+    private readonly library: LibraryService,
     @Inject(API_ENV) private readonly env: ApiEnv,
   ) {}
 
@@ -235,26 +216,19 @@ export class AssetsService {
   }
 
   /**
-   * Raw-body upload (M4 design §4.2, M5 §7.3): validate the bytes (magic bytes decide the type;
-   * FFprobe for audio), write them write-once under a content-addressed key, then insert the
-   * asset. A failed insert leaves a private orphan object (swept in M7).
+   * Raw-body upload into the shared library (M4 design §4.2, M5 §7.3; P6): validate the bytes
+   * (magic bytes decide the type; FFprobe for audio), write them write-once under a
+   * content-addressed key, then insert the library asset into its folder (absent: Uncategorized).
+   * Every signed-in account may upload (P6 F4). A failed insert leaves a private orphan object
+   * (swept in M7).
    */
   async upload(
     actor: Actor,
-    projectId: string,
     query: UploadAssetQuery,
     request: { readonly headers: Record<string, string | string[] | undefined> } & Readable,
   ): Promise<AssetDto> {
-    await this.access.require(actor, projectId, 'editor', { mutation: true });
     const store = this.storage.require();
-    if (query.contentItemId) {
-      const item = await this.db.contentItem.findFirst({
-        where: { id: query.contentItemId, projectId },
-        select: { archivedAt: true },
-      });
-      if (!item) throw referenceNotFound('content item');
-      if (item.archivedAt) throw archived('content item');
-    }
+    const folderId = await this.library.targetFolderId(query.folderId);
     if (
       query.assetType === 'audio' &&
       (query.purpose === 'music' || query.purpose === 'sfx') &&
@@ -278,7 +252,7 @@ export class AssetsService {
     const contentType = typeof header === 'string' ? header : null;
 
     let file: {
-      mimeType: Parameters<typeof assetObjectKey>[0]['mimeType'];
+      mimeType: Parameters<typeof libraryObjectKey>[0]['mimeType'];
       sizeBytes: number;
       sha256Hex: string;
       width: number | null;
@@ -316,8 +290,7 @@ export class AssetsService {
     }
 
     const id = uuidv7();
-    const storageKey = assetObjectKey({
-      projectId,
+    const storageKey = libraryObjectKey({
       assetId: id,
       sha256Hex: file.sha256Hex,
       mimeType: file.mimeType,
@@ -333,7 +306,7 @@ export class AssetsService {
     const asset = await this.db.asset.create({
       data: {
         id,
-        projectId,
+        folderId,
         assetType: query.assetType,
         sourceType: 'upload',
         sourceNote: query.licenseNote ?? null,
@@ -345,7 +318,6 @@ export class AssetsService {
         height: file.height,
         durationMs: file.durationMs,
         originalFilename: query.filename ?? null,
-        contentItemId: query.contentItemId ?? null,
         label: query.label ?? null,
         metadata: file.metadata,
         createdById: actor.userId,
@@ -382,7 +354,7 @@ export class AssetsService {
     range?: (asset: Asset) => ByteRange | undefined,
   ): Promise<{ readonly asset: Asset; readonly body: ObjectBody; readonly range?: ByteRange }> {
     const asset = await this.load(assetId);
-    await this.access.require(actor, asset.projectId, 'viewer');
+    await requireAssetAccess(this.access, actor, asset, 'viewer');
     const store = this.storage.require();
     const wanted = range?.(asset);
     let body: ObjectBody | null;
@@ -413,9 +385,9 @@ export class AssetsService {
       purpose?: 'voiceover' | 'music' | 'sfx' | undefined;
       approvalStatus?: AssetDto['approvalStatus'] | undefined;
       q?: string | undefined;
-      collectionId?: string | undefined;
     },
   ): Promise<Page<AssetDto>> {
+    // P6: the project's own (production) assets; library assets are listed by `/library/assets`.
     await this.access.require(actor, projectId, 'viewer');
     const rows = await this.db.asset.findMany({
       where: {
@@ -425,9 +397,6 @@ export class AssetsService {
         ...(query.contentItemId ? { contentItemId: query.contentItemId } : {}),
         ...(query.purpose ? { metadata: { path: ['purpose'], equals: query.purpose } } : {}),
         ...(query.approvalStatus ? { approvalStatus: query.approvalStatus } : {}),
-        ...(query.collectionId
-          ? { collectionItems: { some: { collectionId: query.collectionId } } }
-          : {}),
         ...(query.q
           ? {
               AND: [
@@ -450,7 +419,7 @@ export class AssetsService {
 
   async get(actor: Actor, assetId: string): Promise<AssetDto> {
     const asset = await this.load(assetId);
-    await this.access.require(actor, asset.projectId, 'viewer');
+    await requireAssetAccess(this.access, actor, asset, 'viewer');
     return toAssetDto(asset);
   }
 
@@ -461,8 +430,16 @@ export class AssetsService {
     expected: Date | undefined,
   ): Promise<AssetDto> {
     const asset = await this.load(assetId);
-    await this.access.require(actor, asset.projectId, 'editor', { mutation: true });
+    await requireAssetAccess(this.access, actor, asset, 'editor', { mutation: true });
     refuseReservedKeys(input.metadata);
+    // P6: only a library asset has a folder; moving it changes nothing about its use.
+    if (input.folderId !== undefined && asset.projectId !== null) {
+      throw wrongKind(
+        'Only library assets are in folders; save a production asset to the Library first.',
+      );
+    }
+    const folderId =
+      input.folderId === undefined ? undefined : await this.library.targetFolderId(input.folderId);
     // P2a A2: an edit replaces the editable keys; the platform's keys keep their stored values.
     const metadata =
       input.metadata === undefined
@@ -470,7 +447,7 @@ export class AssetsService {
         : (mergeEditedMetadata(asset.metadata, input.metadata) as Prisma.InputJsonObject);
     const { count } = await this.db.asset.updateMany({
       where: { id: assetId, archivedAt: null, ...(expected ? { updatedAt: expected } : {}) },
-      data: definedOnly({ label: input.label, metadata }),
+      data: definedOnly({ label: input.label, metadata, folderId }),
     });
     const current = await this.db.asset.findUnique({ where: { id: assetId } });
     if (count === 0 || !current) throw guardedUpdateFailure(current, 'asset');
@@ -483,7 +460,7 @@ export class AssetsService {
    */
   async archive(actor: Actor, assetId: string): Promise<AssetDto> {
     const asset = await this.load(assetId);
-    await this.access.require(actor, asset.projectId, 'editor', { mutation: true });
+    await requireAssetAccess(this.access, actor, asset, 'editor', { mutation: true });
     await this.runner.run('asset.archive', async (tx) => {
       const [locked] = await tx.$queryRaw<{ archived_at: Date | null }[]>`
         SELECT archived_at FROM assets WHERE id = ${assetId}::uuid FOR NO KEY UPDATE`;
@@ -520,7 +497,7 @@ export class AssetsService {
     },
   ): Promise<LineageResponse> {
     const asset = await this.load(assetId);
-    await this.access.require(actor, asset.projectId, 'viewer');
+    await requireAssetAccess(this.access, actor, asset, 'viewer');
 
     if (query.direction === 'ancestors') {
       // Follows primary keys upward; a chain, so no pagination is needed.
@@ -567,7 +544,7 @@ export class AssetsService {
   /** Versions referencing the asset, as primary or linked asset (design package §4.3). */
   async usages(actor: Actor, assetId: string): Promise<AssetUsagesDto> {
     const asset = await this.load(assetId);
-    await this.access.require(actor, asset.projectId, 'viewer');
+    await requireAssetAccess(this.access, actor, asset, 'viewer');
     const rows = await this.db.$queryRaw<
       {
         kind: 'character' | 'environment';
@@ -609,7 +586,7 @@ export class AssetsService {
   /** What an asset was made from (`asset_inputs`, P2a A3), newest input first. */
   async inputs(actor: Actor, assetId: string): Promise<AssetInputListDto> {
     const asset = await this.load(assetId);
-    await this.access.require(actor, asset.projectId, 'viewer');
+    await requireAssetAccess(this.access, actor, asset, 'viewer');
     const rows = await this.db.assetInput.findMany({
       where: { assetId },
       include: { inputAsset: true },
@@ -704,6 +681,84 @@ export class AssetsService {
     ];
   }
 
+  /**
+   * P6 F6 "Save to Library": copy a production image or clip into a library folder (absent:
+   * Uncategorized). The copy is a new library asset with its own storage object (same bytes and
+   * checksum) that records its origin (`promotedFromAssetId`); the original never changes
+   * (rule 10). Idempotent per (original, folder) while the copy is active.
+   */
+  async saveToLibrary(
+    actor: Actor,
+    assetId: string,
+    folderIdInput: string | undefined,
+  ): Promise<AssetDto> {
+    const source = await this.load(assetId);
+    if (source.projectId === null) {
+      throw wrongKind('The asset is already in the Library.');
+    }
+    await this.access.require(actor, source.projectId, 'editor', { mutation: true });
+    if (source.archivedAt) throw archived('asset');
+    if (!PROMOTABLE.has(source.assetType) || !isStoredMimeType(source.mimeType)) {
+      throw wrongKind('Only images and clips can be saved to the Library.');
+    }
+    const folderId = await this.library.targetFolderId(folderIdInput);
+    const existing = await this.db.asset.findFirst({
+      where: { promotedFromAssetId: source.id, folderId, archivedAt: null },
+    });
+    if (existing) return toAssetDto(existing);
+
+    const store = this.storage.require();
+    let bytes: Uint8Array | null;
+    try {
+      bytes = await store.getBytes(source.storageKey, PROMOTE_MAX_BYTES);
+    } catch (error) {
+      storageFailure(error);
+    }
+    if (!bytes) {
+      throw new ApiError({
+        status: HttpStatus.NOT_FOUND,
+        code: ApiErrorCode.AssetContentMissing,
+        message: 'The asset is registered, but its file is not in storage.',
+      });
+    }
+    const id = uuidv7();
+    const storageKey = libraryObjectKey({
+      assetId: id,
+      sha256Hex: source.checksumSha256,
+      mimeType: source.mimeType,
+    });
+    try {
+      await store.putIfAbsent(storageKey, bytes, {
+        contentType: source.mimeType,
+        sha256Hex: source.checksumSha256,
+      });
+    } catch (error) {
+      storageFailure(error);
+    }
+    const copy = await this.db.asset.create({
+      data: {
+        id,
+        folderId,
+        promotedFromAssetId: source.id,
+        assetType: source.assetType,
+        sourceType: 'import',
+        sourceNote: 'Saved to the Library from a production asset.',
+        storageKey,
+        mimeType: source.mimeType,
+        sizeBytes: source.sizeBytes,
+        checksumSha256: source.checksumSha256,
+        width: source.width,
+        height: source.height,
+        durationMs: source.durationMs,
+        originalFilename: source.originalFilename,
+        label: source.label,
+        metadata: source.metadata as Prisma.InputJsonObject,
+        createdById: actor.userId,
+      },
+    });
+    return toAssetDto(copy);
+  }
+
   private async load(assetId: string): Promise<Asset> {
     const asset = await this.db.asset.findUnique({ where: { id: assetId } });
     if (!asset) throw notFound('asset');
@@ -747,9 +802,20 @@ function mediaError(
   });
 }
 
-/** FFprobe/FFmpeg is not installed (CLAUDE.md §8; M5 design §8). */
 /** Rows per kind in `inputs` and `usages.production` (P2a A3). */
 const PRODUCTION_USAGE_LIMIT = 100;
+
+/** P6 F6: production assets that can be saved to the Library, and the largest file copied. */
+const PROMOTABLE = new Set<Asset['assetType']>(['image', 'reference', 'video']);
+const PROMOTE_MAX_BYTES = 512 * 1024 ** 2;
+
+function wrongKind(message: string): ApiError {
+  return new ApiError({
+    status: HttpStatus.UNPROCESSABLE_ENTITY,
+    code: ApiErrorCode.WrongAssetKind,
+    message,
+  });
+}
 
 /** P2a A2: callers may not set the metadata keys the platform writes (`SYSTEM_METADATA_KEYS`). */
 function refuseReservedKeys(metadata: Readonly<Record<string, unknown>> | undefined): void {

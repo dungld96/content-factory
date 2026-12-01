@@ -384,9 +384,9 @@ describe('storyboards and scenes', () => {
 
   it.each([
     [
-      'a scene asset of another project',
+      'a scene asset of another project (P6 usability trigger)',
       `INSERT INTO storyboard_scene_assets (project_id, scene_id, asset_id) VALUES ('${P}', '${SC1}', '${A9}')`,
-      '23503',
+      'AC018',
     ],
     [
       'a scene in another project',

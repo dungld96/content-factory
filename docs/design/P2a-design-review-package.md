@@ -192,3 +192,17 @@ SELECT id, asset_type, source_type, metadata
 | Database integration (`integration:database`)                     | **Run: 294 passed** on local PostgreSQL 16 (the project pins 17), incl. the new guard tests and the Prisma drift check |
 | API integration (`assets.integration.test.ts`, permission matrix) | Written, **not run** in the implementation session (the API suite needs S3 storage)                                    |
 | E2E                                                               | Not written                                                                                                            |
+
+## 10. Revision 2 — no review status in the Library (owner, 2026-12-01)
+
+Owner: "The Library does not need to show any status; AI-made assets only have a status while in
+production." This replaces A1's review controls:
+
+- The Library and the asset picker no longer show the approval pill. The Library has no Approve/Reject
+  buttons and no "Needs review" filter. Relabel and archive stay.
+- Review status still exists on the asset and is shown and set in production (scene keyframes, clips,
+  voice-overs; same `POST /assets/:id/approve|reject` endpoints).
+- Uploaded music and sound effects no longer need approval: the render plan offers, and a render
+  accepts, any music/SFX upload of the project that is not archived and was **not rejected**
+  (`RendersService`; was "approved only"). Uploading it with a licence note is the user's choice.
+- `GET /projects/:id/assets?approvalStatus=` stays in the API (additive, unused by the web).

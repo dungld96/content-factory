@@ -147,8 +147,15 @@ export const ApiErrorCode = {
   // --- P1d: model import ---
   /** The OpenRouter catalog could not be read. */
   CatalogUnavailable: 'CATALOG_UNAVAILABLE',
-  /** An active collection of the project already has this name. */
+  /** Another library folder (or, before P6, collection) already has this name. */
   NameTaken: 'NAME_TAKEN',
+  // --- P6: shared library (ADR-0024) ---
+  /** The system folder (Uncategorized) cannot be renamed or deleted. */
+  SystemFolder: 'SYSTEM_FOLDER',
+  /** A folder is deleted only when it holds no assets (archived ones included). */
+  FolderNotEmpty: 'FOLDER_NOT_EMPTY',
+  /** The action applies to library assets only (folders), or production assets only. */
+  WrongAssetKind: 'WRONG_ASSET_KIND',
 
   // --- R0: content masters and variants (ADR-0015) ---
   /** The format cannot be published on the target platform. */

@@ -18,8 +18,7 @@ export type {
   EnvironmentVersion,
   EnvironmentVersionAsset,
   Asset,
-  AssetCollection,
-  AssetCollectionItem,
+  LibraryFolder,
   ContentItem,
   ContentMaster,
   AiProvider,
@@ -53,3 +52,4 @@ export {
   type DatabaseErrorInfo,
 } from './errors.js';
 export { uuidv7 } from './uuid.js';
+export { assetUsableBy, UNCATEGORIZED_FOLDER_KEY } from './library.js';

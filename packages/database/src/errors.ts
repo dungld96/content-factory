@@ -28,6 +28,12 @@ export const IntegritySqlState = {
   SCENE_SELECTION_INVALID: 'AC016',
   /** M6 gate 5: the approved-render pointer names an approved render of the content item. */
   RENDER_POINTER_INVALID: 'AC017',
+  /** P6 (ADR-0024): a project may use a library asset or its own assets, never another project's. */
+  ASSET_NOT_USABLE: 'AC018',
+  /** P6: library folder names are unique, ignoring case. */
+  FOLDER_NAME_TAKEN: 'AC019',
+  /** P6: a system folder (Uncategorized) cannot be renamed, re-keyed or deleted. */
+  SYSTEM_FOLDER_IMMUTABLE: 'AC020',
 } as const;
 export type IntegritySqlState = (typeof IntegritySqlState)[keyof typeof IntegritySqlState];
 

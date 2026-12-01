@@ -31,6 +31,9 @@ describe('mapDatabaseError', () => {
     ['AC015', 409, 'KEYFRAME_INVALID'],
     ['AC016', 409, 'SCENE_SELECTION_INVALID'],
     ['AC017', 409, 'RENDER_NOT_APPROVED'],
+    ['AC018', 422, 'REFERENCE_INVALID'],
+    ['AC019', 409, 'NAME_TAKEN'],
+    ['AC020', 409, 'SYSTEM_FOLDER'],
     ['23503', 422, 'REFERENCE_NOT_FOUND'],
     ['23514', 422, 'CONSTRAINT_VIOLATION'],
   ])('maps %s to %i %s', (sqlState, status, code) => {

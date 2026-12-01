@@ -23,6 +23,7 @@ import {
   type VoiceSnapshot,
 } from '@acf/content-domain';
 import {
+  assetUsableBy,
   databaseErrorInfo,
   PostgresSqlState,
   type Asset,
@@ -34,7 +35,7 @@ import type { Actor } from '../auth/actor.js';
 import { BudgetsService } from '../budgets/budgets.service.js';
 import { ApiError } from '../common/api-error.js';
 import { archived, notFound, referenceNotFound } from '../common/domain-errors.js';
-import { toAssetDto } from '../assets/assets.service.js';
+import { toAssetDto } from '../assets/asset-dto.js';
 import { PrismaService } from '../infrastructure/prisma.service.js';
 import { ProjectAccess } from '../projects/project-access.service.js';
 import { GenerationQueue } from './generation.queue.js';
@@ -251,10 +252,11 @@ export class VoiceoversService {
         },
         orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       }),
-      // Imported narration (V8): project uploads marked as voice-over.
+      // Imported narration (V8): voice-over uploads from the shared library (P6), or older
+      // project uploads.
       this.prisma.client.asset.findMany({
         where: {
-          projectId: storyboard.projectId,
+          ...assetUsableBy(storyboard.projectId),
           contentItemId: null,
           assetType: 'audio',
           sourceType: 'upload',
@@ -337,7 +339,7 @@ export class VoiceoversService {
       ?.candidates.find((c) => c.id === assetId);
     if (!candidate) {
       const exists = await this.prisma.client.asset.findFirst({
-        where: { id: assetId, projectId: scene.projectId },
+        where: { id: assetId, ...assetUsableBy(scene.projectId) },
         select: { id: true },
       });
       if (!exists) throw referenceNotFound('asset');

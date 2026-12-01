@@ -1689,6 +1689,12 @@ body.focus-open {
   padding: 6px 10px;
 }
 
+/* Folders heading with the "+ new folder" button on its right (P6). */
+.ds .lib-rail .rail-head {
+  align-items: center;
+  padding-right: 4px;
+}
+
 .ds .lib-rail .divider {
   margin: 8px 0;
 }
@@ -1726,15 +1732,19 @@ body.focus-open {
   padding: 4px 10px;
 }
 
-.ds .lib-rail form {
+/* All projects: each project's collections under its name. */
+.ds .coll-group {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 6px 10px;
+  gap: 2px;
 }
 
-.ds .lib-rail form .field {
+.ds .coll-project {
+  padding: 8px 10px 2px;
   font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  overflow-wrap: anywhere;
 }
 
 .ds .lib-main {
@@ -2251,169 +2261,6 @@ body.focus-open {
   }
 }
 
-/* --- Keyframe review, gate 3 (canvas "Gate 3 · Pick keyframes") ------------------------------ */
-.ds .kf-bar {
-  margin-bottom: 16px;
-}
-
-.ds .kf-review:focus {
-  outline: none;
-}
-
-.ds .kf-progress {
-  gap: 8px;
-  min-width: 200px;
-}
-
-.ds .kf-progress .meter {
-  flex: 1;
-}
-
-.ds .kf-strip {
-  display: flex;
-  gap: 10px;
-  padding: 14px 24px;
-  background: var(--surface);
-  border-bottom: 1px solid var(--line);
-  overflow-x: auto;
-  align-items: center;
-}
-
-.ds .sc {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 10px 6px 6px;
-  border-radius: 10px;
-  border: 1px solid var(--line);
-  background: var(--surface);
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--text-2);
-  flex: none;
-  cursor: pointer;
-}
-
-.ds .sc.on {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 1px var(--accent);
-  background: var(--accent-soft);
-  color: var(--accent-ink);
-}
-
-.ds .sc-thumb {
-  width: 22px;
-  height: 39px;
-  border-radius: 4px;
-  object-fit: cover;
-  background: var(--sunken);
-}
-
-.ds .sc-thumb.empty {
-  display: block;
-  border: 1.5px dashed var(--line-strong);
-}
-
-.ds .sc .ok-ic {
-  color: var(--success);
-}
-
-.ds .kf-strip .row {
-  gap: 4px;
-  flex: none;
-}
-
-.ds .kf-main {
-  flex: 999 1 560px;
-  min-width: 0;
-  gap: 16px;
-}
-
-.ds .kf-scene-head {
-  gap: 10px;
-}
-
-.ds .kf-scene-head h2 {
-  font-size: 22px;
-}
-
-.ds .kf-grid {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 220px));
-  gap: 16px;
-}
-
-.ds .cand {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  width: 100%;
-  border: 0;
-  background: transparent;
-  padding: 0;
-  text-align: left;
-  cursor: pointer;
-}
-
-.ds .cand-img {
-  position: relative;
-  display: grid;
-  place-items: center;
-  aspect-ratio: 9 / 16;
-  border-radius: 12px;
-  overflow: hidden;
-  background: var(--sunken);
-  color: var(--info);
-}
-
-.ds .cand-img img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-}
-
-.ds .cand-img.sel {
-  outline: 3px solid var(--accent);
-  outline-offset: 2px;
-}
-
-.ds .cand-img.empty {
-  border: 1.5px dashed var(--line-strong);
-}
-
-.ds .cand-img .knum {
-  position: absolute;
-  top: 8px;
-  left: 8px;
-}
-
-.ds .cand-img .tag {
-  position: absolute;
-  left: 8px;
-  bottom: 8px;
-  background: var(--accent);
-  color: #fff;
-  font-size: 11px;
-  font-weight: 600;
-  padding: 2px 6px;
-  border-radius: 5px;
-}
-
-.ds .kf-actions {
-  gap: 10px;
-}
-
-.ds .kf-actions .btn kbd {
-  margin-left: auto;
-}
-
-.ds .kf-gate {
-  gap: 8px;
-}
-
 .ds .check-ic.muted {
   color: var(--muted);
 }
@@ -2601,4 +2448,968 @@ body.focus-open {
   margin: 10px 0 0;
   padding: 0;
   gap: 8px;
+}
+
+/* Soft button: a tinted secondary action on white cards (storyboard Edit / References). */
+.ds .btn.soft {
+  background: var(--accent-soft);
+  border-color: transparent;
+  color: var(--accent-ink);
+}
+
+.ds .btn.soft:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 18%, var(--surface));
+  border-color: color-mix(in srgb, var(--accent) 30%, transparent);
+}
+
+/* Storyboard scene card: compact Edit / References buttons, set apart from the tag above. */
+.ds .scene-foot {
+  padding-top: 14px;
+  row-gap: 12px;
+}
+
+.ds .scene-foot .btn.soft {
+  height: 28px;
+  padding: 0 10px;
+  font-size: 12px;
+  border-radius: 7px;
+}
+
+/* --- Scene Studio (Scenes tab): one scene, keyframe, clip, voice-over --------------------- */
+.ds .ss-layout {
+  display: grid;
+  grid-template-columns: 300px minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.ds .ss-center {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
+.ds .ss-scenehead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+
+.ds .ss-scenehead > div {
+  flex: 1 1 280px;
+  min-width: 0;
+}
+
+.ds .ss-scenehead h2 {
+  font-size: 17px;
+  margin: 0 0 4px;
+  overflow-wrap: anywhere;
+}
+
+.ds .ss-scenehead p {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.ds .ss-block {
+  position: relative;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow-1);
+  overflow: hidden;
+}
+
+.ds .ss-block.key {
+  border-color: color-mix(in srgb, var(--accent) 30%, var(--line));
+}
+
+.ds .ss-blockhead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--line);
+}
+
+.ds .ss-blocktitle {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.ds .ss-blocktitle b {
+  display: block;
+  font-size: 14px;
+}
+
+.ds .ss-blocktitle small {
+  display: block;
+  font-size: 12px;
+  color: var(--muted);
+  margin-top: 2px;
+}
+
+.ds .ss-stepicon {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+  flex: none;
+  font-weight: 700;
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+
+.ds .ss-stepicon.muted {
+  background: var(--sunken);
+  color: var(--muted);
+}
+
+.ds .ss-state {
+  font-size: 12px;
+  font-weight: 600;
+  border-radius: var(--r-pill);
+  padding: 4px 10px;
+  background: var(--neutral-bg);
+  color: var(--neutral);
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.ds .ss-state.ok,
+.ds .ss-tiny.ok {
+  background: var(--success-bg);
+  color: var(--success);
+}
+
+.ds .ss-state.warn,
+.ds .ss-tiny.warn {
+  background: var(--review-bg);
+  color: var(--review);
+}
+
+.ds .ss-state.error,
+.ds .ss-tiny.error {
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+
+.ds .ss-state.busy,
+.ds .ss-tiny.busy {
+  background: var(--info-bg);
+  color: var(--info);
+}
+
+.ds .ss-body {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(240px, 0.8fr) minmax(0, 1.2fr);
+  gap: 16px;
+  padding: 14px 16px;
+}
+
+.ds .ss-form,
+.ds .ss-results {
+  display: grid;
+  align-content: start;
+  gap: 10px;
+  min-width: 0;
+}
+
+.ds .ss-fieldlabel {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 8px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-2);
+}
+
+.ds .ss-fieldlabel span {
+  font-weight: 400;
+  text-transform: none;
+  letter-spacing: 0;
+  color: var(--muted);
+}
+
+.ds .ss-prompt {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--sunken);
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-2);
+  max-height: 160px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.ds .ss-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 0.7fr) minmax(0, 0.7fr);
+  gap: 8px;
+}
+
+.ds .ss-fields.two {
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 0.6fr);
+}
+
+.ds .ss-fields .field {
+  font-size: 12px;
+  min-width: 0;
+}
+
+.ds .ss-fields select,
+.ds .ss-fields input {
+  width: 100%;
+  min-width: 0;
+  height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-md);
+  background: var(--surface);
+  color: var(--text);
+  font-weight: 400;
+}
+
+.ds .ss-fields input[readonly] {
+  background: var(--sunken);
+  color: var(--text-2);
+}
+
+.ds .ss-costhint {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.ds .ss-costhint b {
+  color: var(--text);
+}
+
+.ds .ss-generate {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.ds .ss-job {
+  font-size: 12px;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+
+.ds .ss-job.error {
+  color: var(--danger);
+  font-weight: 600;
+}
+
+.ds .ss-resultshead {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 13px;
+}
+
+.ds .ss-resultshead span {
+  font-size: 12px;
+}
+
+.ds .ss-gallery,
+.ds .ss-clips {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.ds .ss-gallery {
+  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+}
+
+.ds .ss-clips {
+  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+}
+
+.ds .ss-variant {
+  position: relative;
+  display: block;
+  width: 100%;
+  min-width: 0;
+  padding: 5px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--surface);
+  text-align: left;
+  cursor: pointer;
+}
+
+.ds .ss-variant.on {
+  border: 2px solid var(--accent);
+  padding: 4px;
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.ds .ss-variant.rejected {
+  opacity: 0.55;
+}
+
+.ds .ss-variant img,
+.ds .ss-variant video {
+  display: block;
+  width: 100%;
+  aspect-ratio: 9 / 16;
+  max-height: 260px;
+  object-fit: cover;
+  border-radius: calc(var(--r-md) - 3px);
+  background: var(--sunken);
+}
+
+.ds .ss-variant b,
+.ds .ss-pick b {
+  display: block;
+  font-size: 12px;
+  margin: 6px 2px 0;
+}
+
+.ds .ss-variant small,
+.ds .ss-pick small {
+  display: block;
+  font-size: 11px;
+  color: var(--muted);
+  margin: 0 2px 2px;
+  overflow-wrap: anywhere;
+}
+
+.ds .ss-pick {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+
+/* Keyframe gallery: the image opens a full-size preview; the caption selects. */
+.ds .ss-zoom {
+  position: relative;
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: zoom-in;
+}
+
+.ds .ss-zoom-ic {
+  position: absolute;
+  left: 6px;
+  bottom: 6px;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: color-mix(in srgb, var(--text) 60%, transparent);
+  color: #fff;
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+
+.ds .ss-zoom:hover .ss-zoom-ic,
+.ds .ss-zoom:focus-visible .ss-zoom-ic {
+  opacity: 1;
+}
+
+.ds .modal:has(.ss-lightbox) {
+  width: min(880px, calc(100% - 32px));
+}
+
+.ds .ss-lightbox-stage {
+  position: relative;
+  display: grid;
+  place-items: center;
+  border-radius: var(--r-md);
+  background: var(--sunken);
+  overflow: hidden;
+}
+
+.ds .ss-lightbox-stage img {
+  display: block;
+  max-width: 100%;
+  max-height: calc(100vh - 260px);
+  object-fit: contain;
+}
+
+.ds .ss-nav {
+  position: absolute;
+  top: 50%;
+  width: 36px;
+  height: 36px;
+  margin-top: -18px;
+  border: 0;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: color-mix(in srgb, var(--surface) 88%, transparent);
+  color: var(--text);
+  box-shadow: var(--shadow-1);
+  cursor: pointer;
+}
+
+.ds .ss-nav.prev {
+  left: 10px;
+}
+
+.ds .ss-nav.prev .icon {
+  transform: rotate(180deg);
+}
+
+.ds .ss-nav.next {
+  right: 10px;
+}
+
+.ds .ss-lightbox-meta {
+  margin: 10px 0 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.ds .ss-check {
+  position: absolute;
+  z-index: 1;
+  top: 10px;
+  right: 10px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.ds .ss-empty {
+  min-height: 140px;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--r-md);
+  text-align: center;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.ds .ss-preview {
+  min-height: 220px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--sunken);
+  text-align: center;
+  color: var(--muted);
+}
+
+.ds .ss-preview b {
+  color: var(--text-2);
+}
+
+.ds .ss-preview small {
+  font-size: 12px;
+  max-width: 340px;
+}
+
+.ds .ss-inputref {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px;
+  border: 1px solid color-mix(in srgb, var(--success) 30%, var(--line));
+  border-radius: var(--r-md);
+  background: var(--success-bg);
+  min-width: 0;
+}
+
+.ds .ss-inputref.empty {
+  border-color: var(--line);
+  background: var(--sunken);
+}
+
+.ds .ss-inputref img {
+  width: 44px;
+  height: 52px;
+  object-fit: cover;
+  border-radius: 6px;
+  flex: none;
+}
+
+.ds .ss-inputref b {
+  display: block;
+  font-size: 12px;
+  color: var(--success);
+}
+
+.ds .ss-inputref.empty b {
+  color: var(--text-2);
+}
+
+.ds .ss-inputref small {
+  display: block;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.ds .ss-thumb {
+  width: 44px;
+  height: 52px;
+  border-radius: 6px;
+  display: grid;
+  place-items: center;
+  flex: none;
+  background: var(--surface);
+  color: var(--muted);
+  border: 1px solid var(--line);
+}
+
+.ds .ss-audios {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.ds .ss-audio {
+  display: grid;
+  gap: 4px;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+}
+
+.ds .ss-audio.on {
+  border: 2px solid var(--accent);
+  padding: 7px;
+}
+
+.ds .ss-audio.rejected {
+  opacity: 0.55;
+}
+
+.ds .ss-audio audio {
+  width: 100%;
+  min-width: 0;
+}
+
+.ds .ss-audio small.warn {
+  color: var(--review);
+}
+
+.ds .ss-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 16px;
+  border-top: 1px solid var(--line);
+  background: var(--surface-2);
+}
+
+.ds .ss-selectedinfo {
+  font-size: 12px;
+  color: var(--muted);
+  min-width: 0;
+}
+
+.ds .ss-footactions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.ds .ss-lock {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: color-mix(in srgb, var(--surface) 82%, transparent);
+  backdrop-filter: blur(2px);
+}
+
+.ds .ss-lockcard {
+  max-width: 340px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+  box-shadow: var(--shadow-2);
+  text-align: center;
+}
+
+.ds .ss-lockicon {
+  width: 34px;
+  height: 34px;
+  margin: 0 auto 8px;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  background: var(--sunken);
+  color: var(--muted);
+}
+
+.ds .ss-lockcard b {
+  display: block;
+  font-size: 14px;
+}
+
+.ds .ss-lockcard p {
+  margin: 6px 0 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.ds .ss-block.locked .ss-body {
+  min-height: 240px;
+}
+
+.ds .ss-connector {
+  display: flex;
+  justify-content: center;
+  margin: -4px 0;
+}
+
+.ds .ss-connector-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--line));
+  border-radius: var(--r-pill);
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  font-size: 11px;
+  font-weight: 700;
+  text-align: center;
+}
+
+.ds .ss-connector-label .icon {
+  transform: rotate(90deg);
+}
+
+.ds .ss-connector-label.locked {
+  border-color: var(--line);
+  background: var(--sunken);
+  color: var(--muted);
+}
+
+.ds .ss-connector-label.locked .icon {
+  transform: none;
+}
+
+/* Left column: scene list, details, activity. */
+.ds .ss-side {
+  position: sticky;
+  top: 76px;
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
+.ds .ss-panel {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow-1);
+  overflow: hidden;
+}
+
+.ds .ss-panel-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+}
+
+.ds .ss-panel-head b {
+  font-size: 14px;
+}
+
+.ds .ss-progress {
+  padding: 10px 14px 4px;
+}
+
+.ds .ss-bar {
+  height: 4px;
+  border-radius: var(--r-pill);
+  background: var(--sunken);
+}
+
+.ds .ss-bar i {
+  display: block;
+  height: 100%;
+  border-radius: var(--r-pill);
+  background: var(--accent);
+}
+
+.ds .ss-scenes {
+  list-style: none;
+  margin: 0;
+  padding: 6px 8px 10px;
+  display: grid;
+  gap: 4px;
+}
+
+.ds .ss-scene {
+  position: relative;
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1fr);
+  gap: 10px;
+  width: 100%;
+  padding: 8px;
+  border: 1px solid transparent;
+  border-radius: var(--r-md);
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ds .ss-scene:hover {
+  background: var(--surface-2);
+}
+
+.ds .ss-scene.on {
+  border-color: color-mix(in srgb, var(--accent) 35%, var(--line));
+  background: var(--accent-soft);
+}
+
+.ds .ss-scene > img,
+.ds .ss-scene > .ss-thumb {
+  width: 48px;
+  height: 56px;
+  object-fit: cover;
+  border-radius: 6px;
+}
+
+.ds .ss-scene-text {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  padding-right: 24px;
+}
+
+.ds .ss-scene-text b {
+  font-size: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ds .ss-scene-text small {
+  font-size: 11px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ds .ss-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 2px;
+}
+
+.ds .ss-tiny {
+  font-size: 10px;
+  line-height: 14px;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: var(--neutral-bg);
+  color: var(--neutral);
+  white-space: nowrap;
+}
+
+.ds .ss-time {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.ds .ss-detail {
+  margin: 0;
+  padding: 6px 14px 10px;
+}
+
+.ds .ss-detail > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+}
+
+.ds .ss-detail > div:last-child {
+  border-bottom: 0;
+}
+
+.ds .ss-detail dt {
+  color: var(--muted);
+  flex: none;
+}
+
+.ds .ss-detail dd {
+  margin: 0;
+  text-align: right;
+  font-weight: 600;
+  color: var(--text-2);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.ds .ss-events {
+  list-style: none;
+  margin: 0;
+  padding: 8px 14px 12px;
+  display: grid;
+  gap: 10px;
+}
+
+.ds .ss-events li {
+  display: flex;
+  gap: 8px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.ds .ss-events b {
+  color: var(--text-2);
+}
+
+.ds .ss-events i {
+  width: 7px;
+  height: 7px;
+  margin-top: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  flex: none;
+}
+
+.ds .ss-events i.bad {
+  background: var(--danger);
+}
+
+.ds .ss-none {
+  margin: 0;
+  padding: 12px 14px;
+  font-size: 12px;
+}
+
+@media (width <= 1180px) {
+  .ds .ss-layout {
+    grid-template-columns: 260px minmax(0, 1fr);
+  }
+
+  .ds .ss-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (width <= 900px) {
+  .ds .ss-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* The scene list (first in the page) scrolls sideways above the blocks. */
+  .ds .ss-side {
+    position: static;
+  }
+
+  .ds .ss-scenes {
+    display: flex;
+    overflow-x: auto;
+    scrollbar-width: thin;
+  }
+
+  .ds .ss-scenes > li {
+    flex: 0 0 230px;
+  }
+
+  .ds .ss-side > .ss-panel:not(:first-child) {
+    display: none;
+  }
+}
+
+@media (width <= 560px) {
+  .ds .ss-body {
+    padding: 12px;
+    gap: 12px;
+  }
+
+  .ds .ss-fields {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+
+  .ds .ss-fields > :first-child {
+    grid-column: span 2;
+  }
+
+  .ds .ss-gallery {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .ds .ss-footactions {
+    width: 100%;
+  }
+
+  .ds .ss-footactions .btn {
+    flex: 1;
+    justify-content: center;
+  }
+}
+
+/* The "choose references" button in the reference-limit notice: compact and light. */
+.ds .ref-limit .btn,
+.ds .ref-using .btn {
+  height: 26px;
+  padding: 0 9px;
+  font-size: 12px;
+  font-weight: 400;
+  border-radius: 6px;
 }

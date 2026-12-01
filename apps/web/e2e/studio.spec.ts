@@ -71,7 +71,10 @@ test('owner: To-do, search, Productions list and board, masters and asset lineag
   await expect(lineage).toContainText('Uploaded reference');
   await expect(lineage).toContainText('Nothing (original asset)');
 
-  const rail = page.getByRole('navigation', { name: 'Collections' });
+  // Generated media live in the "From production" tab (P6); uploads stay in the Library.
+  await page.getByRole('link', { name: 'From production' }).click();
+  await expect(page).toHaveURL(/tab=production/);
+  const rail = page.getByRole('navigation', { name: 'Folders' });
   await rail.getByRole('link', { name: 'Generated images' }).click();
   await expect(page).toHaveURL(/type=image/);
   await expect(assets.getByRole('button', { name: /desk-reference\.png/ })).toHaveCount(0);

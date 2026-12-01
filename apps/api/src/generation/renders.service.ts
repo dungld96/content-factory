@@ -25,6 +25,7 @@ import {
   type RenderManifest,
 } from '@acf/content-domain';
 import {
+  assetUsableBy,
   databaseErrorInfo,
   PostgresSqlState,
   type Asset,
@@ -36,7 +37,7 @@ import {
 import type { Actor } from '../auth/actor.js';
 import { ApiError } from '../common/api-error.js';
 import { archived, notFound, referenceNotFound } from '../common/domain-errors.js';
-import { toAssetDto } from '../assets/assets.service.js';
+import { toAssetDto } from '../assets/asset-dto.js';
 import { ObjectStoreService, storageFailure } from '../infrastructure/object-store.service.js';
 import { PrismaService } from '../infrastructure/prisma.service.js';
 import { ProjectAccess } from '../projects/project-access.service.js';
@@ -476,12 +477,13 @@ export class RendersService {
     const block = (code: Blocker['code'], message: string, sceneNumber: number | null = null) => {
       blockers.push({ code, message, sceneNumber });
     };
+    // P6: music and sound effects come from the shared library (or older project uploads).
     const musicOptions = await this.prisma.client.asset.findMany({
       where: {
-        projectId: item.projectId,
+        ...assetUsableBy(item.projectId),
         assetType: 'audio',
         sourceType: 'upload',
-        approvalStatus: 'approved',
+        approvalStatus: { not: 'rejected' },
         archivedAt: null,
         metadata: { path: ['purpose'], equals: 'music' },
       },
@@ -490,10 +492,10 @@ export class RendersService {
     });
     const sfxOptions = await this.prisma.client.asset.findMany({
       where: {
-        projectId: item.projectId,
+        ...assetUsableBy(item.projectId),
         assetType: 'audio',
         sourceType: 'upload',
-        approvalStatus: 'approved',
+        approvalStatus: { not: 'rejected' },
         archivedAt: null,
         metadata: { path: ['purpose'], equals: 'sfx' },
       },
@@ -666,7 +668,7 @@ export class RendersService {
       error(HttpStatus.UNPROCESSABLE_ENTITY, ApiErrorCode.SfxInvalid, message);
     const sfxIds = [...new Set((request.sfx ?? []).map((x) => x.assetId))];
     const sfxAssets = await this.prisma.client.asset.findMany({
-      where: { id: { in: sfxIds }, projectId },
+      where: { id: { in: sfxIds }, ...assetUsableBy(projectId) },
     });
     const sfx = (request.sfx ?? []).map((x) => {
       const asset = sfxAssets.find((a) => a.id === x.assetId);
@@ -674,11 +676,13 @@ export class RendersService {
         !asset ||
         asset.assetType !== 'audio' ||
         asset.sourceType !== 'upload' ||
-        asset.approvalStatus !== 'approved' ||
+        asset.approvalStatus === 'rejected' ||
         asset.archivedAt !== null ||
         metaString(asset.metadata, 'purpose') !== 'sfx'
       ) {
-        throw sfxInvalid('Sound effects must be approved sound-effect uploads of this project.');
+        throw sfxInvalid(
+          'Sound effects must be sound-effect uploads of this project that were not rejected.',
+        );
       }
       const scene = starts.get(x.sceneId);
       if (!scene) throw sfxInvalid('A sound effect names a scene that is not in the render.');
@@ -725,20 +729,20 @@ export class RendersService {
     request: NonNullable<CreateRenderRequest['music']>,
   ): Promise<RenderManifest['music']> {
     const asset = await this.prisma.client.asset.findFirst({
-      where: { id: request.assetId, projectId },
+      where: { id: request.assetId, ...assetUsableBy(projectId) },
     });
     if (
       !asset ||
       asset.assetType !== 'audio' ||
       asset.sourceType !== 'upload' ||
-      asset.approvalStatus !== 'approved' ||
+      asset.approvalStatus === 'rejected' ||
       asset.archivedAt !== null ||
       metaString(asset.metadata, 'purpose') !== 'music'
     ) {
       throw error(
         HttpStatus.UNPROCESSABLE_ENTITY,
         ApiErrorCode.MusicInvalid,
-        'Music must be an approved music upload of this project (with its licence note).',
+        'Music must be a music upload of this project that was not rejected (with its licence note).',
       );
     }
     return {

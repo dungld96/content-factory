@@ -12,7 +12,7 @@ import type { MessageKey } from '@/lib/i18n';
 
 /** What can be archived from the studio; each kind has its own consequence text. */
 export type ArchiveKind =
-  'content' | 'master' | 'project' | 'character' | 'environment' | 'channel' | 'collection';
+  'content' | 'master' | 'project' | 'character' | 'environment' | 'channel';
 
 const CONSEQUENCE: Readonly<Record<ArchiveKind, MessageKey>> = {
   content: 'arc.body.content',
@@ -21,7 +21,6 @@ const CONSEQUENCE: Readonly<Record<ArchiveKind, MessageKey>> = {
   character: 'arc.body.brand',
   environment: 'arc.body.brand',
   channel: 'arc.body.channel',
-  collection: 'arc.body.collection',
 };
 
 /** API refusals that have a plain explanation (the API's own message is English). */

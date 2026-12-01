@@ -25,18 +25,16 @@ import {
   projectIdParamsSchema,
   STREAMABLE_MEDIA_TYPES,
   registerAssetRequestSchema,
+  saveToLibraryRequestSchema,
   updateAssetRequestSchema,
-  UPLOADABLE_AUDIO_TYPES,
-  UPLOADABLE_IMAGE_TYPES,
-  uploadAssetQuerySchema,
   type AssetDto,
   type AssetInputListDto,
   type AssetUsagesDto,
   type LineageResponse,
   type Page,
   type RegisterAssetRequest,
+  type SaveToLibraryRequest,
   type UpdateAssetRequest,
-  type UploadAssetQuery,
 } from '@acf/contracts';
 
 import { CurrentActor, type Actor } from '../auth/actor.js';
@@ -69,26 +67,6 @@ export class AssetsController {
     @ValidBody() body: RegisterAssetRequest,
   ): Promise<AssetDto> {
     return this.assets.register(actor, params.projectId, body);
-  }
-
-  @Post('projects/:projectId/assets/upload')
-  @Endpoint({
-    summary:
-      'Upload an image or audio file (editor): the raw file is the request body (≤ 25 MB; PNG/JPEG/WebP, MP3/WAV/M4A)',
-    tags,
-    params: projectIdParamsSchema,
-    query: uploadAssetQuerySchema,
-    binaryBody: [...UPLOADABLE_IMAGE_TYPES, ...UPLOADABLE_AUDIO_TYPES],
-    responses: { 201: { description: 'Stored and registered', schema: assetSchema } },
-    errors: [400, 401, 403, 404, 409, 413, 415, 422, 503],
-  })
-  upload(
-    @CurrentActor() actor: Actor,
-    @ValidParams() params: ProjectParams,
-    @ValidQuery() query: UploadAssetQuery,
-    @Req() request: Request,
-  ): Promise<AssetDto> {
-    return this.assets.upload(actor, params.projectId, query, request);
   }
 
   @Get('assets/:assetId/content')
@@ -229,7 +207,7 @@ export class AssetsController {
 
   @Patch('assets/:assetId')
   @Endpoint({
-    summary: "Update an asset's label or metadata (editor)",
+    summary: "Update an asset's label or metadata, or move a library asset to another folder",
     tags,
     params: assetIdParamsSchema,
     body: updateAssetRequestSchema,
@@ -244,6 +222,25 @@ export class AssetsController {
     @IfMatch() expected: Date | undefined,
   ): Promise<AssetDto> {
     return this.assets.update(actor, params.assetId, body, expected);
+  }
+
+  @Post('assets/:assetId/save-to-library')
+  @HttpCode(201)
+  @Endpoint({
+    summary:
+      'Copy a production image or clip into a library folder (editor of its project; absent folder: Uncategorized)',
+    tags,
+    params: assetIdParamsSchema,
+    body: saveToLibraryRequestSchema,
+    responses: { 201: { description: 'The library copy', schema: assetSchema } },
+    errors: [400, 401, 403, 404, 409, 422, 503],
+  })
+  saveToLibrary(
+    @CurrentActor() actor: Actor,
+    @ValidParams() params: AssetParams,
+    @ValidBody() body: SaveToLibraryRequest,
+  ): Promise<AssetDto> {
+    return this.assets.saveToLibrary(actor, params.assetId, body.folderId);
   }
 
   @Post('assets/:assetId/archive')

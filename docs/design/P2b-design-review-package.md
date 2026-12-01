@@ -189,3 +189,18 @@ Decision (by recommendation, owner rule of 2026-11-21):
 
 Not changed: storyboard prompts (the LLM is not told about the photos; the image prompt line
 makes the reference win), clip generation (clips start from the keyframe).
+
+## 13. Revision 4 — collections across projects, and moving assets (owner, 2026-12-01)
+
+- **All projects:** the Library rail lists every project's active collections under the project
+  name (projects without collections are left out). Opening one selects its project and filters
+  by it. Creating and archived collections still need a chosen project. The asset panel's "Add to
+  collection" offers the collections of the asset's own project.
+- **Move:** `POST /collections/:collectionId/assets/:assetId/move` `{ toCollectionId }` (editor)
+  joins the target and leaves the source in one transaction; idempotent; same collection is a
+  no-op; another project's collection `422 REFERENCE_NOT_FOUND`; archived target `409 ARCHIVED`.
+  Collections stay organisational only (no production path reads them).
+- **Web:** in a collection, the asset panel has "Move to collection". No drag and drop (owner
+  removed it, 2026-12-01).
+- Tests: `assets.integration.test.ts` (move), permission matrix entry. Verified live in the browser
+  (panel move, remove).

@@ -77,15 +77,11 @@ test('editor: new content → master page → add a variant; upload a reference 
   await expect(variants.getByRole('row')).toHaveCount(3);
   await expect(variants).toContainText('YouTube Shorts');
 
-  // Upload a reference image from the project's asset library.
-  await page.getByRole('link', { name: 'Demo Studio' }).click();
-  await page
-    .getByRole('navigation', { name: 'Project sections' })
-    .getByRole('link', { name: 'Library' })
-    .click();
+  // Upload a reference image into the shared Library (P6): Uncategorized by default.
+  await page.goto('/assets');
   await page.getByRole('button', { name: 'Upload asset' }).click();
   const upload = page.getByRole('form', { name: 'Upload asset' });
-  await expect(upload.getByLabel('Project')).toHaveValue(/.+/);
+  await expect(upload.getByLabel('Folder').locator('option:checked')).toHaveText('Uncategorized');
   await upload.getByLabel('Reference image').setInputFiles({
     name: 'desk-reference.png',
     mimeType: 'image/png',

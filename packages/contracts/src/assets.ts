@@ -37,7 +37,7 @@ const jsonObject = (maxBytes: number) =>
 
 export const assetIdParamsSchema = z.strictObject({ assetId: z.uuid() });
 
-/** Image types accepted by `POST /projects/:projectId/assets/upload` (M4a; magic bytes decide). */
+/** Image types accepted by the library upload (M4a; magic bytes decide). */
 export const UPLOADABLE_IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/webp'] as const;
 /** Audio types accepted by the same upload (M5a; magic bytes and FFprobe decide). */
 export const UPLOADABLE_AUDIO_TYPES = [
@@ -70,7 +70,8 @@ export const uploadAssetQuerySchema = z
     assetType: z.enum(['reference', 'image', 'audio']),
     filename: z.string().trim().min(1).max(255).optional(),
     label: z.string().trim().min(1).max(200).optional(),
-    contentItemId: z.uuid().optional(),
+    /** P6: the library folder; absent = Uncategorized. */
+    folderId: z.uuid().optional(),
     purpose: audioPurposeSchema.optional(),
     licenseNote: z.string().trim().min(3).max(1000).optional(),
   })
@@ -146,6 +147,8 @@ export const updateAssetRequestSchema = z
       .nullable()
       .optional(),
     metadata: jsonObject(20_000).optional(),
+    /** P6: move a library asset to another folder (library assets only). */
+    folderId: z.uuid().optional(),
   })
   .refine((value) => Object.keys(value).length > 0, { message: 'at least one field is required' })
   .meta({ id: 'UpdateAssetRequest' });
@@ -154,7 +157,12 @@ export type UpdateAssetRequest = z.output<typeof updateAssetRequestSchema>;
 export const assetSchema = z
   .object({
     id: z.uuid(),
-    projectId: z.uuid(),
+    /** P6 (ADR-0024): null for a library asset, which has a folder instead. */
+    projectId: z.uuid().nullable(),
+    /** P6: the library folder of a library asset; null for production assets. */
+    folderId: z.uuid().nullable(),
+    /** P6 F6: the production asset this library copy was saved from. */
+    promotedFromAssetId: z.uuid().nullable(),
     contentItemId: z.uuid().nullable(),
     assetType: assetTypeSchema,
     sourceType: assetSourceTypeSchema,
@@ -196,9 +204,19 @@ export const listAssetsQuerySchema = z.strictObject({
   approvalStatus: approvalStatusSchema.optional(),
   /** Case-insensitive substring of the file name or label. */
   q: z.string().trim().min(1).max(100).optional(),
-  /** Members of this collection only (P2b L5). */
-  collectionId: z.uuid().optional(),
 });
+
+/** P6: `GET /library/assets`, the shared library (no project). */
+export const listLibraryAssetsQuerySchema = z.strictObject({
+  limit: z.coerce.number().int().min(1).max(100).default(20),
+  cursor: z.string().min(1).max(512).optional(),
+  includeArchived: includeArchivedSchema,
+  folderId: z.uuid().optional(),
+  assetType: z.enum(['reference', 'image', 'video', 'audio']).optional(),
+  purpose: audioPurposeSchema.optional(),
+  q: z.string().trim().min(1).max(100).optional(),
+});
+export type ListLibraryAssetsQuery = z.output<typeof listLibraryAssetsQuerySchema>;
 
 export const LINEAGE_MAX_DEPTH = 50;
 
@@ -290,35 +308,36 @@ export const assetUsagesSchema = z
   .meta({ id: 'AssetUsages' });
 export type AssetUsagesDto = z.infer<typeof assetUsagesSchema>;
 
-// --- P2b L5: collections (per project, organisational only) ---
+// --- P6 (ADR-0024): library folders (workspace-wide, one level) ---
 
-export const collectionSchema = z
+export const libraryFolderSchema = z
   .object({
     id: z.uuid(),
-    projectId: z.uuid(),
+    /** Stored name. A system folder is shown by its `systemKey` in the UI language. */
     name: z.string(),
+    /** 'uncategorized' for the default folder; null for folders people create. */
+    systemKey: z.string().nullable(),
+    /** Active (not archived) assets in the folder. */
     itemCount: z.number().int(),
-    archivedAt: isoDateTimeSchema.nullable(),
     createdAt: isoDateTimeSchema,
     updatedAt: isoDateTimeSchema,
   })
-  .meta({ id: 'AssetCollection' });
-export type CollectionDto = z.infer<typeof collectionSchema>;
-export const collectionListSchema = z
-  .object({ data: z.array(collectionSchema) })
-  .meta({ id: 'AssetCollectionList' });
-export type CollectionListDto = z.infer<typeof collectionListSchema>;
+  .meta({ id: 'LibraryFolder' });
+export type LibraryFolderDto = z.infer<typeof libraryFolderSchema>;
+export const libraryFolderListSchema = z
+  .object({ data: z.array(libraryFolderSchema) })
+  .meta({ id: 'LibraryFolderList' });
+export type LibraryFolderListDto = z.infer<typeof libraryFolderListSchema>;
 
-export const collectionNameRequestSchema = z
+export const libraryFolderNameRequestSchema = z
   .strictObject({ name: z.string().trim().min(1).max(100) })
-  .meta({ id: 'AssetCollectionNameRequest' });
-export type CollectionNameRequest = z.output<typeof collectionNameRequestSchema>;
+  .meta({ id: 'LibraryFolderNameRequest' });
+export type LibraryFolderNameRequest = z.output<typeof libraryFolderNameRequestSchema>;
 
-export const collectionIdParamsSchema = z.strictObject({ collectionId: z.uuid() });
-export const collectionAssetParamsSchema = z.strictObject({
-  collectionId: z.uuid(),
-  assetId: z.uuid(),
-});
-export const listCollectionsQuerySchema = z.strictObject({
-  includeArchived: includeArchivedSchema,
-});
+export const folderIdParamsSchema = z.strictObject({ folderId: z.uuid() });
+
+/** P6 F6: `POST /assets/:assetId/save-to-library`; absent folder = Uncategorized. */
+export const saveToLibraryRequestSchema = z
+  .strictObject({ folderId: z.uuid().optional() })
+  .meta({ id: 'SaveToLibraryRequest' });
+export type SaveToLibraryRequest = z.output<typeof saveToLibraryRequestSchema>;

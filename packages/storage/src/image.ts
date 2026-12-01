@@ -147,3 +147,20 @@ export function assetObjectKey(input: {
 }): string {
   return `projects/${input.projectId}/assets/${input.assetId}/${input.sha256Hex}.${EXTENSION[input.mimeType]}`;
 }
+
+/**
+ * Immutable, content-addressed key of a library asset (P6, ADR-0024; no project):
+ * `library/assets/{assetId}/{sha256}.{ext}`.
+ */
+export function libraryObjectKey(input: {
+  readonly assetId: string;
+  readonly sha256Hex: string;
+  readonly mimeType: StoredMimeType;
+}): string {
+  return `library/assets/${input.assetId}/${input.sha256Hex}.${EXTENSION[input.mimeType]}`;
+}
+
+/** Whether `mimeType` has a stored extension (images, audio, video). */
+export function isStoredMimeType(mimeType: string): mimeType is StoredMimeType {
+  return Object.hasOwn(EXTENSION, mimeType);
+}

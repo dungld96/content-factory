@@ -188,8 +188,7 @@ model User {
   budgetEvents             BudgetEvent[]          @relation("BudgetEventActor")
   circuitEvents            ProviderCircuitEvent[] @relation("CircuitEventActor")
   registryEvents           AiRegistryEvent[]      @relation("RegistryEventActor")
-  createdCollections       AssetCollection[]      @relation("CollectionCreatedBy")
-  addedCollectionItems     AssetCollectionItem[]  @relation("CollectionItemAddedBy")
+  createdLibraryFolders    LibraryFolder[]        @relation("LibraryFolderCreatedBy")
 
   @@map("users")
 }
@@ -233,15 +232,14 @@ model Project {
   createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt       DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  createdBy        User              @relation(fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  members          ProjectMember[]
-  channels         Channel[]
-  characters       Character[]
-  environments     Environment[]
-  assetCollections AssetCollection[]
-  assets           Asset[]
-  contentItems     ContentItem[]
-  aiInvocations    AiInvocation[]
+  createdBy     User            @relation(fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  members       ProjectMember[]
+  channels      Channel[]
+  characters    Character[]
+  environments  Environment[]
+  assets        Asset[]
+  contentItems  ContentItem[]
+  aiInvocations AiInvocation[]
 
   contentMasters     ContentMaster[]
   productionRuns     ProductionRun[]
@@ -347,7 +345,7 @@ model CharacterVersion {
 
   character     Character               @relation("CharacterVersions", fields: [projectId, characterId], references: [projectId, id], onDelete: Restrict, onUpdate: Restrict)
   masterOf      Character[]             @relation("CharacterMaster") // at most one by construction (composite FK)
-  primaryAsset  Asset?                  @relation("CharacterVersionPrimaryAsset", fields: [projectId, primaryAssetId], references: [projectId, id], onDelete: Restrict, onUpdate: Restrict)
+  primaryAsset  Asset?                  @relation("CharacterVersionPrimaryAsset", fields: [primaryAssetId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   basedOn       CharacterVersion?       @relation("CharacterVersionLineage", fields: [characterId, basedOnVersionId], references: [characterId, id], onDelete: Restrict, onUpdate: Restrict)
   derivedDrafts CharacterVersion[]      @relation("CharacterVersionLineage")
   createdBy     User                    @relation("CharacterVersionCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict)
@@ -375,7 +373,7 @@ model CharacterVersionAsset {
   createdAt          DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
 
   version CharacterVersion @relation(fields: [projectId, characterVersionId], references: [projectId, id], onDelete: Restrict, onUpdate: Restrict)
-  asset   Asset            @relation("CharacterVersionAssets", fields: [projectId, assetId], references: [projectId, id], onDelete: Restrict, onUpdate: Restrict)
+  asset   Asset            @relation("CharacterVersionAssets", fields: [assetId], references: [id], onDelete: Restrict, onUpdate: Restrict)
 
   @@id([characterVersionId, assetId])
   @@index([assetId])
@@ -426,7 +424,7 @@ model EnvironmentVersion {
 
   environment   Environment               @relation("EnvironmentVersions", fields: [projectId, environmentId], references: [projectId, id], onDelete: Restrict, onUpdate: Restrict)
   masterOf      Environment[]             @relation("EnvironmentMaster") // at most one by construction
-  primaryAsset  Asset?                    @relation("EnvironmentVersionPrimaryAsset", fields: [projectId, primaryAssetId], references: [projectId, id], onDelete: Restrict, onUpdate: Restrict)
+  primaryAsset  Asset?                    @relation("EnvironmentVersionPrimaryAsset", fields: [primaryAssetId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   basedOn       EnvironmentVersion?       @relation("EnvironmentVersionLineage", fields: [environmentId, basedOnVersionId], references: [environmentId, id], onDelete: Restrict, onUpdate: Restrict)
   derivedDrafts EnvironmentVersion[]      @relation("EnvironmentVersionLineage")
   createdBy     User                      @relation("EnvironmentVersionCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict)
@@ -453,7 +451,7 @@ model EnvironmentVersionAsset {
   createdAt            DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
 
   version EnvironmentVersion @relation(fields: [projectId, environmentVersionId], references: [projectId, id], onDelete: Restrict, onUpdate: Restrict)
-  asset   Asset              @relation("EnvironmentVersionAssets", fields: [projectId, assetId], references: [projectId, id], onDelete: Restrict, onUpdate: Restrict)
+  asset   Asset              @relation("EnvironmentVersionAssets", fields: [assetId], references: [id], onDelete: Restrict, onUpdate: Restrict)
 
   @@id([environmentVersionId, assetId])
   @@index([assetId])
@@ -463,41 +461,49 @@ model EnvironmentVersionAsset {
 // ----------------------------------------------------------------------------- assets
 
 model Asset {
-  id                String          @id @default(uuid(7)) @db.Uuid
-  projectId         String          @map("project_id") @db.Uuid
-  contentItemId     String?         @map("content_item_id") @db.Uuid
-  assetType         AssetType       @map("asset_type")
-  sourceType        AssetSourceType @map("source_type")
+  id                  String          @id @default(uuid(7)) @db.Uuid
+  /// P6 (ADR-0024): NULL for library assets (they have a folder instead); frozen after insert.
+  projectId           String?         @map("project_id") @db.Uuid
+  /// P6: the library folder of a library asset (the only place it lives); NULL for production assets.
+  folderId            String?         @map("folder_id") @db.Uuid
+  /// P6 F6: the production asset a library copy was saved from ("Save to Library"); immutable.
+  promotedFromAssetId String?         @map("promoted_from_asset_id") @db.Uuid
+  contentItemId       String?         @map("content_item_id") @db.Uuid
+  assetType           AssetType       @map("asset_type")
+  sourceType          AssetSourceType @map("source_type")
   /// Lineage parent (same project via composite FK). Immutable; set at insert.
-  sourceAssetId     String?         @map("source_asset_id") @db.Uuid
+  sourceAssetId       String?         @map("source_asset_id") @db.Uuid
   /// Free-text provenance for upload/import (e.g. "photographer X, licensed 2026-11").
-  sourceNote        String?         @map("source_note") @db.VarChar(1000)
+  sourceNote          String?         @map("source_note") @db.VarChar(1000)
   // --- file identity: immutable after insert (trigger) ---
-  storageKey        String          @unique @map("storage_key") @db.VarChar(1024)
-  mimeType          String          @map("mime_type") @db.VarChar(255)
-  sizeBytes         BigInt          @map("size_bytes")
-  checksumSha256    String          @map("checksum_sha256") @db.Char(64)
-  width             Int?
-  height            Int?
-  durationMs        Int?            @map("duration_ms")
-  originalFilename  String?         @map("original_filename") @db.VarChar(255)
+  storageKey          String          @unique @map("storage_key") @db.VarChar(1024)
+  mimeType            String          @map("mime_type") @db.VarChar(255)
+  sizeBytes           BigInt          @map("size_bytes")
+  checksumSha256      String          @map("checksum_sha256") @db.Char(64)
+  width               Int?
+  height              Int?
+  durationMs          Int?            @map("duration_ms")
+  originalFilename    String?         @map("original_filename") @db.VarChar(255)
   // --- mutable descriptive fields ---
-  label             String?         @db.VarChar(200)
-  metadata          Json            @default("{}") @db.JsonB
-  approvalStatus    ApprovalStatus  @default(pending) @map("approval_status")
+  label               String?         @db.VarChar(200)
+  metadata            Json            @default("{}") @db.JsonB
+  approvalStatus      ApprovalStatus  @default(pending) @map("approval_status")
   /// Who reviewed the asset and when (M4: image candidates and uploads).
-  reviewedById      String?         @map("reviewed_by_id") @db.Uuid
-  reviewedAt        DateTime?       @map("reviewed_at") @db.Timestamptz(3)
+  reviewedById        String?         @map("reviewed_by_id") @db.Uuid
+  reviewedAt          DateTime?       @map("reviewed_at") @db.Timestamptz(3)
   /// The generation job that produced the asset; required iff source_type = generated (M4).
-  generationJobId   String?         @map("generation_job_id") @db.Uuid
+  generationJobId     String?         @map("generation_job_id") @db.Uuid
   /// The storyboard scene a generated candidate was made for (M4).
-  storyboardSceneId String?         @map("storyboard_scene_id") @db.Uuid
-  createdById       String          @map("created_by_id") @db.Uuid
-  archivedAt        DateTime?       @map("archived_at") @db.Timestamptz(3)
-  createdAt         DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt         DateTime        @updatedAt @map("updated_at") @db.Timestamptz(3)
+  storyboardSceneId   String?         @map("storyboard_scene_id") @db.Uuid
+  createdById         String          @map("created_by_id") @db.Uuid
+  archivedAt          DateTime?       @map("archived_at") @db.Timestamptz(3)
+  createdAt           DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt           DateTime        @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  project          Project               @relation(fields: [projectId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  project          Project?              @relation(fields: [projectId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  folder           LibraryFolder?        @relation(fields: [folderId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  promotedFrom     Asset?                @relation("AssetPromotion", fields: [promotedFromAssetId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  promotions       Asset[]               @relation("AssetPromotion")
   contentItem      ContentItem?          @relation(fields: [projectId, contentItemId], references: [projectId, id], onDelete: Restrict, onUpdate: Restrict)
   sourceAsset      Asset?                @relation("AssetLineage", fields: [projectId, sourceAssetId], references: [projectId, id], onDelete: Restrict, onUpdate: Restrict)
   derived          Asset[]               @relation("AssetLineage")
@@ -523,7 +529,6 @@ model Asset {
   environmentVersionLinks   EnvironmentVersionAsset[] @relation("EnvironmentVersionAssets")
 
   sceneReferences StoryboardSceneAsset[]
-  collectionItems AssetCollectionItem[]
 
   @@unique([projectId, id]) // composite-FK target
   @@index([projectId, createdAt(sort: Desc), id(sort: Desc)]) // list/pagination
@@ -534,6 +539,8 @@ model Asset {
   @@index([generationJobId])
   @@index([storyboardSceneId])
   @@index([reviewedById])
+  @@index([folderId, createdAt(sort: Desc), id(sort: Desc)]) // P6 library list
+  @@index([promotedFromAssetId])
   @@map("assets")
 }
 
@@ -1215,7 +1222,7 @@ model StoryboardSceneAsset {
   assetId   String @map("asset_id") @db.Uuid
 
   scene StoryboardScene @relation(fields: [projectId, sceneId], references: [projectId, id], onDelete: Restrict, onUpdate: Restrict)
-  asset Asset           @relation(fields: [projectId, assetId], references: [projectId, id], onDelete: Restrict, onUpdate: Restrict)
+  asset Asset           @relation(fields: [assetId], references: [id], onDelete: Restrict, onUpdate: Restrict)
 
   @@id([sceneId, assetId])
   @@index([assetId])
@@ -1252,7 +1259,7 @@ model AssetInput {
   createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
 
   asset      Asset @relation("AssetInputsOf", fields: [projectId, assetId], references: [projectId, id], onDelete: Restrict, onUpdate: Restrict)
-  inputAsset Asset @relation("AssetInputsUsed", fields: [projectId, inputAssetId], references: [projectId, id], onDelete: Restrict, onUpdate: Restrict)
+  inputAsset Asset @relation("AssetInputsUsed", fields: [inputAssetId], references: [id], onDelete: Restrict, onUpdate: Restrict)
 
   @@id([assetId, inputAssetId])
   @@index([inputAssetId])
@@ -1345,7 +1352,7 @@ model SceneVoiceover {
   selectedAt        DateTime @map("selected_at") @db.Timestamptz(3)
 
   scene      StoryboardScene @relation(fields: [projectId, storyboardSceneId], references: [projectId, id], onDelete: Restrict, onUpdate: Restrict)
-  asset      Asset           @relation(fields: [projectId, assetId], references: [projectId, id], onDelete: Restrict, onUpdate: Restrict)
+  asset      Asset           @relation(fields: [assetId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   selectedBy User            @relation(fields: [selectedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
 
   @@unique([projectId, storyboardSceneId])
@@ -1365,7 +1372,7 @@ model SceneVoiceoverEvent {
   createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
 
   scene      StoryboardScene @relation(fields: [projectId, storyboardSceneId], references: [projectId, id], onDelete: Restrict, onUpdate: Restrict)
-  asset      Asset           @relation(fields: [projectId, assetId], references: [projectId, id], onDelete: Restrict, onUpdate: Restrict)
+  asset      Asset           @relation(fields: [assetId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   selectedBy User            @relation(fields: [selectedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
 
   @@index([storyboardSceneId, createdAt])
@@ -1646,43 +1653,22 @@ model AiRegistryEvent {
   @@map("ai_registry_events")
 }
 
-/// A named group of Library assets in one project (P2b design L5). Organisational only: no
-/// production path reads it. Archived, never deleted.
-model AssetCollection {
-  id          String    @id @default(uuid(7)) @db.Uuid
-  projectId   String    @map("project_id") @db.Uuid
-  name        String    @db.VarChar(100)
-  createdById String    @map("created_by_id") @db.Uuid
-  archivedAt  DateTime? @map("archived_at") @db.Timestamptz(3)
-  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt   DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+/// P6 (ADR-0024): a workspace-wide, one-level folder of the asset library. The system folder
+/// (system_key "uncategorized") is created by the migration; its label comes from the UI language.
+model LibraryFolder {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  name        String   @db.VarChar(100)
+  /// Set only for system folders; they cannot be renamed or deleted.
+  systemKey   String?  @unique @map("system_key") @db.VarChar(32)
+  createdById String?  @map("created_by_id") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  project   Project               @relation(fields: [projectId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  createdBy User                  @relation("CollectionCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  items     AssetCollectionItem[]
+  createdBy User?   @relation("LibraryFolderCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  assets    Asset[]
 
-  @@unique([projectId, id]) // composite-FK target
-  @@index([projectId, createdAt(sort: Desc), id(sort: Desc)])
   @@index([createdById])
-  @@map("asset_collections")
-}
-
-/// Membership of an asset in a collection (same project through composite FKs).
-model AssetCollectionItem {
-  projectId    String   @map("project_id") @db.Uuid
-  collectionId String   @map("collection_id") @db.Uuid
-  assetId      String   @map("asset_id") @db.Uuid
-  addedById    String   @map("added_by_id") @db.Uuid
-  addedAt      DateTime @default(now()) @map("added_at") @db.Timestamptz(3)
-
-  collection AssetCollection @relation(fields: [projectId, collectionId], references: [projectId, id], onDelete: Restrict, onUpdate: Restrict)
-  asset      Asset           @relation(fields: [projectId, assetId], references: [projectId, id], onDelete: Restrict, onUpdate: Restrict)
-  addedBy    User            @relation("CollectionItemAddedBy", fields: [addedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
-
-  @@id([collectionId, assetId])
-  @@index([assetId])
-  @@index([addedById])
-  @@map("asset_collection_items")
+  @@map("library_folders")
 }
 
 /// Workspace-wide settings, one row (id = 1). Redesign R-D4: the cost-confirmation threshold.

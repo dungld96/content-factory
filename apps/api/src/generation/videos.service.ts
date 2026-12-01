@@ -52,7 +52,7 @@ import type { Actor } from '../auth/actor.js';
 import { BudgetsService } from '../budgets/budgets.service.js';
 import { ApiError } from '../common/api-error.js';
 import { archived, notFound, referenceNotFound } from '../common/domain-errors.js';
-import { toAssetDto } from '../assets/assets.service.js';
+import { toAssetDto } from '../assets/asset-dto.js';
 import { API_ENV } from '../config/api-config.module.js';
 import { ObjectStoreService, storageFailure } from '../infrastructure/object-store.service.js';
 import { PrismaService } from '../infrastructure/prisma.service.js';

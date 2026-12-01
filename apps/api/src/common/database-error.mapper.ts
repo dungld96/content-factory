@@ -96,6 +96,21 @@ const SQLSTATE_MAP: Readonly<Record<string, Mapping>> = {
     code: ApiErrorCode.RenderNotApproved,
     message: 'Only an approved render of this content item can be its approved export.',
   },
+  [IntegritySqlState.ASSET_NOT_USABLE]: {
+    status: HttpStatus.UNPROCESSABLE_ENTITY,
+    code: ApiErrorCode.ReferenceInvalid,
+    message: 'Only library assets and assets of this project can be used.',
+  },
+  [IntegritySqlState.FOLDER_NAME_TAKEN]: {
+    status: CONFLICT,
+    code: ApiErrorCode.NameTaken,
+    message: 'Another library folder already has this name.',
+  },
+  [IntegritySqlState.SYSTEM_FOLDER_IMMUTABLE]: {
+    status: CONFLICT,
+    code: ApiErrorCode.SystemFolder,
+    message: 'The Uncategorized folder cannot be renamed or deleted.',
+  },
   [IntegritySqlState.LEDGER_ROW_IMMUTABLE]: {
     status: CONFLICT,
     code: ApiErrorCode.LedgerImmutable,

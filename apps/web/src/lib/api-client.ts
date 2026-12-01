@@ -120,14 +120,16 @@ export async function fetchJson<T>(path: string): Promise<T | null> {
   }
 }
 
-/** Raw-body image upload (M4a): the file itself is the request body, never JSON. */
-export async function uploadImage<T>(
-  projectId: string,
+/**
+ * Raw-body upload into the shared library (M4a, P6): the file itself is the request body, never
+ * JSON. Without a folder it lands in Uncategorized.
+ */
+export async function uploadToLibrary<T>(
   file: File,
   options: {
     assetType: 'reference' | 'image' | 'audio';
     label?: string;
-    contentItemId?: string;
+    folderId?: string;
     /** Audio only (M5 §7.3): voice-over narration or licensed music. */
     purpose?: 'voiceover' | 'music' | 'sfx';
     licenseNote?: string;
@@ -137,10 +139,10 @@ export async function uploadImage<T>(
     const token = await csrfToken();
     const query = new URLSearchParams({ assetType: options.assetType, filename: file.name });
     if (options.label) query.set('label', options.label);
-    if (options.contentItemId) query.set('contentItemId', options.contentItemId);
+    if (options.folderId) query.set('folderId', options.folderId);
     if (options.purpose) query.set('purpose', options.purpose);
     if (options.licenseNote) query.set('licenseNote', options.licenseNote);
-    const res = await fetch(`/api/v1/projects/${projectId}/assets/upload?${query.toString()}`, {
+    const res = await fetch(`/api/v1/library/assets/upload?${query.toString()}`, {
       method: 'POST',
       headers: {
         'content-type': file.type || 'application/octet-stream',

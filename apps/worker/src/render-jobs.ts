@@ -11,7 +11,7 @@ import {
   type RenderManifest,
   type RenderSettings,
 } from '@acf/content-domain';
-import type { GenerationJob, Prisma, PrismaClient } from '@acf/database';
+import { assetUsableBy, type GenerationJob, type Prisma, type PrismaClient } from '@acf/database';
 import {
   DEFAULT_MEDIA_TOOLS,
   DEFAULT_RENDER_SPEC,
@@ -262,8 +262,9 @@ export class RenderJobs {
     for (const x of manifest.audio?.sfx ?? []) ids.add(x.assetId);
     const keyframe = manifest.scenes[0]?.keyframeAssetId;
     if (keyframe) ids.add(keyframe);
+    // P6: music and sound effects may be shared library assets.
     const rows = await this.deps.prisma.asset.findMany({
-      where: { projectId, id: { in: [...ids] } },
+      where: { id: { in: [...ids] }, ...assetUsableBy(projectId) },
       select: { id: true, storageKey: true, sizeBytes: true },
     });
     const files = new Map<string, string>();

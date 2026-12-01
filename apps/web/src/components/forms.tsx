@@ -10,6 +10,7 @@ import type {
   ContentItemDto,
   ContentMasterDetailDto,
   ContentMasterDto,
+  LibraryFolderDto,
   Page,
   ProjectDto,
   VersionedEntityDto,
@@ -17,9 +18,11 @@ import type {
 
 import { useT } from '@/components/i18n-provider';
 import { Icon } from '@/components/icon';
-import { fetchJson, mutate, uploadImage, type MutationResult } from '@/lib/api-client';
+import { fetchJson, mutate, uploadToLibrary, type MutationResult } from '@/lib/api-client';
 import { platformOptions } from '@/lib/format';
 import type { MessageKey, Translate } from '@/lib/i18n';
+import { folderLabel } from '@/lib/library';
+import { uploadMany } from '@/lib/upload-many';
 
 import { Modal } from './modal';
 import { toast } from './toast';
@@ -709,42 +712,90 @@ const UPLOAD_KINDS: Readonly<
 };
 
 function UploadForm(props: {
-  readonly projects: readonly ProjectOption[];
-  readonly projectId: string;
+  readonly folders: readonly LibraryFolderDto[];
+  readonly folderId: string;
   readonly onDone: () => void;
 }) {
   const t = useT();
   const router = useRouter();
-  const [projectId, setProjectId] = useState(props.projectId);
+  const [folderId, setFolderId] = useState(props.folderId);
   const [kind, setKind] = useState<UploadKind>('reference');
-  const { busy, error, run } = useSubmit();
+  const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const busy = progress !== null;
 
+  // Several files at once (UPLOAD_CONCURRENCY); each gets the label and license note. Files that
+  // fail are listed and the dialog stays open; the others are already in the Library.
   async function upload(event: SubmitEvent_) {
     event.preventDefault();
-    const form = new FormData(event.currentTarget);
-    const file = form.get('file');
-    if (!(file instanceof File) || file.size === 0) return;
+    const formEl = event.currentTarget;
+    const form = new FormData(formEl);
+    const files = form.getAll('file').filter((f): f is File => f instanceof File && f.size > 0);
+    if (files.length === 0) return;
     const label = field(form, 'label');
     const licenseNote = field(form, 'licenseNote');
-    const asset = await run(() =>
-      uploadImage<AssetDto>(projectId, file, {
-        assetType: kind === 'reference' ? 'reference' : 'audio',
-        ...(kind === 'reference' ? {} : { purpose: kind }),
-        ...(label ? { label } : {}),
-        ...((kind === 'music' || kind === 'sfx') && licenseNote ? { licenseNote } : {}),
-      }),
+    setError(null);
+    setProgress({ done: 0, total: files.length });
+    const outcomes = await uploadMany(
+      files,
+      (file) =>
+        uploadToLibrary<AssetDto>(file, {
+          assetType: kind === 'reference' ? 'reference' : 'audio',
+          folderId,
+          ...(kind === 'reference' ? {} : { purpose: kind }),
+          ...(label ? { label } : {}),
+          ...((kind === 'music' || kind === 'sfx') && licenseNote ? { licenseNote } : {}),
+        }),
+      {
+        onProgress: (done, total) => {
+          setProgress({ done, total });
+        },
+      },
     );
-    if (asset) {
-      toast(t('upload.done', { name: asset.originalFilename ?? t('upload.theFile') }));
-      props.onDone();
+    setProgress(null);
+    const failed = outcomes.filter((o) => !o.result.ok || o.result.data === null);
+    const uploaded = outcomes.length - failed.length;
+    if (uploaded > 0) {
+      toast(
+        uploaded === 1
+          ? t('upload.done', {
+              name: outcomes.find((o) => o.result.ok)?.file.name ?? t('upload.theFile'),
+            })
+          : t('upload.doneMany', { count: uploaded }),
+      );
       router.refresh();
     }
+    if (failed.length === 0) {
+      props.onDone();
+      return;
+    }
+    setError(
+      failed
+        .map((o) => t('picker.failed', { name: o.file.name, message: failure(t, o.result) }))
+        .join(' '),
+    );
   }
 
   const spec = UPLOAD_KINDS[kind];
   return (
     <form className="form" aria-label={t('upload.formLabel')} onSubmit={(e) => void upload(e)}>
-      <ProjectSelect projects={props.projects} value={projectId} onChange={setProjectId} />
+      <div className="field">
+        <label htmlFor="upload-folder">{t('upload.folder')}</label>
+        <select
+          id="upload-folder"
+          name="folderId"
+          value={folderId}
+          onChange={(e) => {
+            setFolderId(e.target.value);
+          }}
+        >
+          {props.folders.map((f) => (
+            <option key={f.id} value={f.id}>
+              {folderLabel(t, f)}
+            </option>
+          ))}
+        </select>
+      </div>
       <div className="field">
         <label htmlFor="upload-kind">{t('upload.kind')}</label>
         <select
@@ -764,10 +815,10 @@ function UploadForm(props: {
       </div>
       <label className="field">
         {t(spec.label)} <small>({t(spec.hint)})</small>
-        <input key={kind} name="file" type="file" accept={spec.accept} required />
+        <input key={kind} name="file" type="file" accept={spec.accept} multiple required />
       </label>
       <label className="field">
-        {t('upload.label')} <small>{t('form.optional')}</small>
+        {t('upload.label')} <small>{t('upload.labelHint')}</small>
         <input name="label" maxLength={200} />
       </label>
       {(kind === 'music' || kind === 'sfx') && (
@@ -782,7 +833,9 @@ function UploadForm(props: {
           {t('common.cancel')}
         </button>
         <button type="submit" className="btn primary" disabled={busy}>
-          {busy ? t('upload.uploading') : t('upload.submit')}
+          {progress
+            ? t('upload.progress', { done: progress.done, total: progress.total })
+            : t('upload.submit')}
         </button>
       </div>
     </form>
@@ -790,15 +843,19 @@ function UploadForm(props: {
 }
 
 /**
- * Uploads a reference image (M4a) or audio (M5 §7.3: voice-over or licensed music): raw body
- * through the API, ≤ 25 MB, validated server-side (magic bytes, FFprobe for audio).
+ * Uploads a reference image (M4a) or audio (M5 §7.3: voice-over or licensed music) into a
+ * library folder (P6; default: the open folder, else Uncategorized): raw body through the API,
+ * ≤ 25 MB, validated server-side (magic bytes, FFprobe for audio).
  */
 export function UploadAssetButton(props: {
-  readonly projects: readonly ProjectOption[];
-  readonly projectId?: string | undefined;
+  readonly folders: readonly LibraryFolderDto[];
+  readonly folderId?: string | undefined;
 }) {
   const t = useT();
-  const first = props.projectId ?? props.projects[0]?.id;
+  const first =
+    props.folderId ??
+    props.folders.find((f) => f.systemKey === 'uncategorized')?.id ??
+    props.folders[0]?.id;
   if (!first) return null;
   return (
     <ModalButton
@@ -811,7 +868,7 @@ export function UploadAssetButton(props: {
       title={t('upload.title')}
       description={t('upload.desc')}
     >
-      {(close) => <UploadForm projects={props.projects} projectId={first} onDone={close} />}
+      {(close) => <UploadForm folders={props.folders} folderId={first} onDone={close} />}
     </ModalButton>
   );
 }

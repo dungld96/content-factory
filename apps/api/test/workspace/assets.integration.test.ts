@@ -1,4 +1,6 @@
 // Asset metadata, lineage, usages and archive rules (design package §4.2, §4.3, §7).
+import { randomUUID } from 'node:crypto';
+
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import type {
@@ -6,6 +8,8 @@ import type {
   AssetInputListDto,
   AssetUsageDto,
   AssetUsagesDto,
+  LibraryFolderDto,
+  LibraryFolderListDto,
   LineageResponse,
   Page,
 } from '@acf/contracts';
@@ -280,75 +284,119 @@ describe('usages and archive', () => {
   });
 });
 
-describe('collections (P2b L5)', () => {
-  it('groups assets of one project without touching them, and filters the Library', async () => {
-    const f = await ctx.fixture();
-    const created = await ctx.as('editor', 'POST', `/projects/${f.projectId}/collections`, {
-      body: { name: 'Hero shots' },
+describe('shared library (P6, ADR-0024)', () => {
+  const folderList = async () =>
+    bodyOf<LibraryFolderListDto>(await ctx.as('viewer', 'GET', '/library/folders')).data;
+  const libraryAsset = (folderId: string, name: string, extra: Record<string, unknown> = {}) =>
+    ctx.prisma.asset.create({
+      data: {
+        folderId,
+        assetType: 'reference',
+        sourceType: 'upload',
+        storageKey: `library/assets/p6/${randomUUID()}/${name}`,
+        mimeType: 'image/png',
+        sizeBytes: 10n,
+        checksumSha256: 'c'.repeat(64),
+        originalFilename: name,
+        createdById: ctx.ids['editor'] ?? '',
+        ...extra,
+      },
     });
-    expect(created.status).toBe(201);
-    const collection = bodyOf<{ id: string; itemCount: number }>(created);
-    const dup = await ctx.as('editor', 'POST', `/projects/${f.projectId}/collections`, {
-      body: { name: 'hero SHOTS' },
+
+  it('manages folders: Uncategorized first and fixed, unique names, delete when empty', async () => {
+    const before = await folderList();
+    expect(before[0]?.systemKey).toBe('uncategorized');
+    const uncategorized = before[0]?.id ?? '';
+
+    const created = await ctx.as('outsider', 'POST', '/library/folders', {
+      body: { name: `Products ${randomUUID().slice(0, 6)}` },
+    });
+    expect(created.status).toBe(201); // F4: every signed-in account has full rights
+    const folder = bodyOf<LibraryFolderDto>(created);
+    const dup = await ctx.as('viewer', 'POST', '/library/folders', {
+      body: { name: folder.name.toUpperCase() },
     });
     expect([dup.status, codeOf(dup)]).toEqual([409, 'NAME_TAKEN']);
+    const renamed = await ctx.as('viewer', 'PATCH', `/library/folders/${folder.id}`, {
+      body: { name: `${folder.name} 2` },
+    });
+    expect(bodyOf<LibraryFolderDto>(renamed).name).toBe(`${folder.name} 2`);
 
-    const before = await ctx.prisma.asset.findUniqueOrThrow({ where: { id: f.assetId } });
-    for (let i = 0; i < 2; i += 1) {
-      const add = await ctx.as(
-        'editor',
-        'PUT',
-        `/collections/${collection.id}/assets/${f.assetId}`,
+    const fixed = await ctx.as('owner', 'PATCH', `/library/folders/${uncategorized}`, {
+      body: { name: 'Misc' },
+    });
+    expect([fixed.status, codeOf(fixed)]).toEqual([409, 'SYSTEM_FOLDER']);
+    const keep = await ctx.as('owner', 'DELETE', `/library/folders/${uncategorized}`);
+    expect([keep.status, codeOf(keep)]).toEqual([409, 'SYSTEM_FOLDER']);
+
+    const asset = await libraryAsset(folder.id, 'a.png');
+    const full = await ctx.as('editor', 'DELETE', `/library/folders/${folder.id}`);
+    expect([full.status, codeOf(full)]).toEqual([409, 'FOLDER_NOT_EMPTY']);
+    const counted = (await folderList()).find((d) => d.id === folder.id);
+    expect(counted?.itemCount).toBe(1);
+
+    // Move to Uncategorized (PATCH folderId), then the empty folder can go.
+    const moved = await ctx.as('viewer', 'PATCH', `/assets/${asset.id}`, {
+      body: { folderId: uncategorized },
+    });
+    expect(bodyOf<AssetDto>(moved).folderId).toBe(uncategorized);
+    expect((await ctx.as('editor', 'DELETE', `/library/folders/${folder.id}`)).status).toBe(204);
+    expect((await folderList()).map((d) => d.id)).not.toContain(folder.id);
+  });
+
+  it('lists library assets by folder, type and text; project lists keep production assets only', async () => {
+    const f = await ctx.fixture();
+    const folder = bodyOf<LibraryFolderDto>(
+      await ctx.as('editor', 'POST', '/library/folders', {
+        body: { name: `Hero ${randomUUID().slice(0, 6)}` },
+      }),
+    );
+    const hero = await libraryAsset(folder.id, 'hero-front.png');
+    const list = async (query: string) =>
+      bodyOf<Page<AssetDto>>(await ctx.as('outsider', 'GET', `/library/assets?${query}`)).data.map(
+        (a) => a.id,
       );
-      expect(bodyOf<{ itemCount: number }>(add).itemCount).toBe(1); // idempotent
-    }
-    // Membership changes nothing about the asset (identity, metadata, review).
-    expect(await ctx.prisma.asset.findUniqueOrThrow({ where: { id: f.assetId } })).toEqual(before);
+    expect(await list(`folderId=${folder.id}`)).toEqual([hero.id]);
+    expect(await list(`folderId=${folder.id}&q=FRONT&assetType=reference`)).toEqual([hero.id]);
+    expect(await list(`folderId=${folder.id}&assetType=audio`)).toEqual([]);
+    const project = bodyOf<Page<AssetDto>>(
+      await ctx.as('viewer', 'GET', `/projects/${f.projectId}/assets?limit=100`),
+    ).data.map((a) => a.id);
+    expect(project).not.toContain(hero.id);
+    // The asset itself is readable by any signed-in account.
+    expect((await ctx.as('outsider', 'GET', `/assets/${hero.id}`)).status).toBe(200);
+  });
 
-    const members = bodyOf<Page<AssetDto>>(
-      await ctx.as(
-        'viewer',
-        'GET',
-        `/projects/${f.projectId}/assets?collectionId=${collection.id}`,
-      ),
-    );
-    expect(members.data.map((a) => a.id)).toEqual([f.assetId]);
-
-    // Another project's asset cannot join.
-    const other = await ctx.fixture();
-    const foreign = await ctx.as(
-      'editor',
-      'PUT',
-      `/collections/${collection.id}/assets/${other.assetId}`,
-    );
-    expect(foreign.status).toBe(422);
-
-    const removed = await ctx.as(
-      'editor',
-      'DELETE',
-      `/collections/${collection.id}/assets/${f.assetId}`,
-    );
-    expect(removed.status).toBe(204);
-    const archived = await ctx.as('editor', 'POST', `/collections/${collection.id}/archive`);
-    expect(archived.status).toBe(200);
-    const list = bodyOf<{ data: { id: string }[] }>(
-      await ctx.as('viewer', 'GET', `/projects/${f.projectId}/collections`),
-    );
-    expect(list.data.map((c) => c.id)).not.toContain(collection.id);
-
-    // Restore: refused while an active collection took the name, then allowed.
-    const taken = await ctx.as('editor', 'POST', `/projects/${f.projectId}/collections`, {
-      body: { name: 'Hero shots' },
+  it('moves only library assets between folders', async () => {
+    const f = await ctx.fixture();
+    const [uncategorized] = await folderList();
+    const production = await ctx.as('editor', 'PATCH', `/assets/${f.assetId}`, {
+      body: { folderId: uncategorized?.id },
     });
-    const clash = await ctx.as('editor', 'POST', `/collections/${collection.id}/restore`);
-    expect([clash.status, codeOf(clash)]).toEqual([409, 'NAME_TAKEN']);
-    await ctx.as('editor', 'PATCH', `/collections/${bodyOf<{ id: string }>(taken).id}`, {
-      body: { name: 'Hero shots 2' },
+    expect([production.status, codeOf(production)]).toEqual([422, 'WRONG_ASSET_KIND']);
+    const asset = await libraryAsset(uncategorized?.id ?? '', 'b.png');
+    const unknown = await ctx.as('editor', 'PATCH', `/assets/${asset.id}`, {
+      body: { folderId: randomUUID() },
     });
-    const back = await ctx.as('editor', 'POST', `/collections/${collection.id}/restore`);
-    expect([back.status, bodyOf<{ archivedAt: string | null }>(back).archivedAt]).toEqual([
-      200,
-      null,
-    ]);
+    expect([unknown.status, codeOf(unknown)]).toEqual([422, 'REFERENCE_NOT_FOUND']);
+  });
+
+  it('saves to the Library only production images and clips of a project the caller edits', async () => {
+    const f = await ctx.fixture();
+    const [uncategorized] = await folderList();
+    const library = await libraryAsset(uncategorized?.id ?? '', 'c.png');
+    const again = await ctx.as('editor', 'POST', `/assets/${library.id}/save-to-library`, {
+      body: {},
+    });
+    expect([again.status, codeOf(again)]).toEqual([422, 'WRONG_ASSET_KIND']);
+    const viewer = await ctx.as('viewer', 'POST', `/assets/${f.assetId}/save-to-library`, {
+      body: {},
+    });
+    expect(viewer.status).toBe(403);
+    // The fixture asset is metadata only: its file is not in storage.
+    const missing = await ctx.as('editor', 'POST', `/assets/${f.assetId}/save-to-library`, {
+      body: {},
+    });
+    expect([missing.status, codeOf(missing)]).toEqual([404, 'ASSET_CONTENT_MISSING']);
   });
 });

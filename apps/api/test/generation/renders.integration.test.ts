@@ -463,7 +463,7 @@ describe('render, review and export', () => {
     expect(await statusOf(w.contentId)).toBe('asset_review');
   });
 
-  it('accepts only an approved music upload, recording its licence note', async () => {
+  it('accepts a music upload without review (never a rejected one), recording its licence note', async () => {
     const w = await readyWorld();
     const bad = await as('editor', 'POST', `/content/${w.contentId}/renders`, {
       body: { music: { assetId: w.voiceId } },
@@ -480,12 +480,30 @@ describe('render, review and export', () => {
         ...(await stored(w.projectId, musicId, 'audio/mpeg')),
         sourceNote: 'CC BY 4.0, Artist X',
         metadata: { purpose: 'music' },
-        approvalStatus: 'approved',
+        createdById: ids['owner'] ?? '',
+      },
+    });
+    const rejectedId = randomUUID();
+    await prisma.asset.create({
+      data: {
+        id: rejectedId,
+        projectId: w.projectId,
+        assetType: 'audio',
+        sourceType: 'upload',
+        mimeType: 'audio/mpeg',
+        ...(await stored(w.projectId, rejectedId, 'audio/mpeg')),
+        sourceNote: 'Unknown licence',
+        metadata: { purpose: 'music' },
+        approvalStatus: 'rejected',
         reviewedById: ids['owner'] ?? '',
         reviewedAt: new Date(),
         createdById: ids['owner'] ?? '',
       },
     });
+    const refused = await as('editor', 'POST', `/content/${w.contentId}/renders`, {
+      body: { music: { assetId: rejectedId } },
+    });
+    expect([refused.status, codeOf(refused)]).toEqual([422, 'MUSIC_INVALID']);
     const plan = bodyOf<RenderPlanDto>(
       await as('viewer', 'GET', `/content/${w.contentId}/render-plan`),
     );

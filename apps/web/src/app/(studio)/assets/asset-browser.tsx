@@ -9,91 +9,239 @@ import type {
   AssetInputListDto,
   AssetProductionUsageDto,
   AssetUsagesDto,
-  CollectionDto,
   GenerationJobDto,
+  LibraryFolderDto,
   LineageResponse,
 } from '@acf/contracts';
 
 import { useLocale, useT } from '@/components/i18n-provider';
 import { Icon } from '@/components/icon';
 import { LocalTime } from '@/components/local-time';
-import { ApprovalPill, Pill } from '@/components/status-pill';
+import { Modal } from '@/components/modal';
+import { Pill } from '@/components/status-pill';
 import { toast } from '@/components/toast';
 import { errorText, fetchJson, mutate } from '@/lib/api-client';
 import { assetContentUrl } from '@/lib/asset-url';
 import { formatBytes, formatSeconds } from '@/lib/format';
 import type { MessageKey, Translate } from '@/lib/i18n';
+import { folderLabel } from '@/lib/library';
 import { mediaTypeLabel } from '@/lib/media-labels';
 import { addUsd, formatUsd } from '@/lib/money';
 
 export type AssetRow = AssetDto & {
-  readonly projectName: string;
-  /** The viewer may review, relabel and archive (editor or owner of an active project). */
+  /** Where the asset lives: its library folder, or its project (production tab). */
+  readonly place: string;
+  /** The viewer may relabel, move and archive (library: everyone, P6 F4; production: editors). */
   readonly canEdit: boolean;
 };
 
-/** Asset types that are reviewed (ImagesService.review). */
-const REVIEWABLE = new Set<AssetDto['assetType']>(['reference', 'image', 'video', 'audio']);
-
 const IN_USE_CODES = new Set(['KEYFRAME_INVALID', 'SCENE_SELECTION_INVALID']);
 
-/** Creates a collection in the selected project (P2b L5). */
-export function NewCollectionForm({ projectId }: { readonly projectId: string }) {
+/** "+" beside the Folders heading: opens a dialog that creates a library folder (P6). */
+export function NewFolderButton() {
   const t = useT();
   const router = useRouter();
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  function close() {
+    setOpen(false);
+    setError(null);
+  }
+
   async function create(event: SyntheticEvent<HTMLFormElement, SubmitEvent>) {
     event.preventDefault();
     const formEl = event.currentTarget;
     const value = new FormData(formEl).get('name');
     const name = typeof value === 'string' ? value.trim() : '';
     if (!name) return;
-    const r = await mutate('POST', `/projects/${projectId}/collections`, { name });
+    setBusy(true);
+    const r = await mutate('POST', '/library/folders', { name });
+    setBusy(false);
     if (!r.ok) {
-      setError(errorText(r));
+      setError(r.code === 'NAME_TAKEN' ? t('library.folderNameTaken') : errorText(r));
+      return;
+    }
+    formEl.reset();
+    close();
+    toast(t('library.folderCreated', { name }));
+    router.refresh();
+  }
+
+  return (
+    <>
+      <button
+        type="button"
+        className="btn icon sm ghost"
+        aria-label={t('library.newFolder')}
+        title={t('library.newFolder')}
+        onClick={() => {
+          setOpen(true);
+        }}
+      >
+        <Icon name="plus" />
+      </button>
+      <Modal open={open} onClose={close} title={t('library.newFolder')}>
+        <form className="form" aria-label={t('library.newFolder')} onSubmit={(e) => void create(e)}>
+          <label className="field">
+            {t('library.folderName')}
+            <input
+              name="name"
+              maxLength={100}
+              placeholder={t('library.folderPlaceholder')}
+              required
+              autoFocus
+            />
+          </label>
+          {error && (
+            <p className="form-error" role="alert">
+              {error}
+            </p>
+          )}
+          <div className="form-actions">
+            <button type="button" className="btn" onClick={close}>
+              {t('common.cancel')}
+            </button>
+            <button type="submit" className="btn primary" disabled={busy}>
+              {t('brand.create')}
+            </button>
+          </div>
+        </form>
+      </Modal>
+    </>
+  );
+}
+
+/** Rename or delete the open folder (not Uncategorized; delete only when empty). */
+export function FolderActions({
+  folder,
+  afterDelete,
+}: {
+  readonly folder: LibraryFolderDto;
+  readonly afterDelete: string;
+}) {
+  const t = useT();
+  const router = useRouter();
+  const [mode, setMode] = useState<'idle' | 'rename' | 'delete'>('idle');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function rename(event: SyntheticEvent<HTMLFormElement, SubmitEvent>) {
+    event.preventDefault();
+    const value = new FormData(event.currentTarget).get('name');
+    const name = typeof value === 'string' ? value.trim() : '';
+    if (!name) return;
+    setBusy(true);
+    const r = await mutate('PATCH', `/library/folders/${folder.id}`, { name });
+    setBusy(false);
+    if (!r.ok) {
+      setError(r.code === 'NAME_TAKEN' ? t('library.folderNameTaken') : errorText(r));
       return;
     }
     setError(null);
-    formEl.reset();
-    toast(t('library.collectionCreated', { name }));
+    setMode('idle');
+    toast(t('library.folderRenamed'));
     router.refresh();
   }
+
+  async function remove() {
+    setBusy(true);
+    const r = await mutate('DELETE', `/library/folders/${folder.id}`);
+    setBusy(false);
+    if (!r.ok) {
+      setError(r.code === 'FOLDER_NOT_EMPTY' ? t('library.folderNotEmpty') : errorText(r));
+      return;
+    }
+    toast(t('library.folderDeleted'));
+    router.push(afterDelete);
+    router.refresh();
+  }
+
   return (
-    <form
-      className="image-toolbar"
-      aria-label={t('library.newCollection')}
-      onSubmit={(e) => void create(e)}
-    >
-      <label className="field">
-        {t('library.newCollection')}
-        <input
-          name="name"
-          maxLength={100}
-          placeholder={t('library.collectionPlaceholder')}
-          required
-        />
-      </label>
-      <button type="submit" className="btn">
-        {t('brand.create')}
-      </button>
+    <div className="row wrap">
+      {mode === 'rename' ? (
+        <form className="image-toolbar" onSubmit={(e) => void rename(e)}>
+          <label className="field">
+            {t('library.folderName')}
+            <input name="name" defaultValue={folder.name} maxLength={100} required />
+          </label>
+          <button type="submit" className="btn primary small" disabled={busy}>
+            {t('common.save')}
+          </button>
+          <button
+            type="button"
+            className="btn small"
+            onClick={() => {
+              setMode('idle');
+              setError(null);
+            }}
+          >
+            {t('common.cancel')}
+          </button>
+        </form>
+      ) : mode === 'delete' ? (
+        <>
+          <button
+            type="button"
+            className="btn danger small"
+            disabled={busy}
+            onClick={() => void remove()}
+          >
+            {t('library.confirmDeleteFolder', { name: folder.name })}
+          </button>
+          <button
+            type="button"
+            className="btn small"
+            onClick={() => {
+              setMode('idle');
+              setError(null);
+            }}
+          >
+            {t('library.keep')}
+          </button>
+        </>
+      ) : (
+        <>
+          <button
+            type="button"
+            className="btn ghost small"
+            onClick={() => {
+              setMode('rename');
+            }}
+          >
+            <Icon name="edit" /> {t('library.renameFolder')}
+          </button>
+          <button
+            type="button"
+            className="btn ghost small"
+            onClick={() => {
+              setMode('delete');
+            }}
+          >
+            {t('library.deleteFolder')}
+          </button>
+        </>
+      )}
       {error && (
         <span className="form-error" role="alert">
           {error}
         </span>
       )}
-    </form>
+    </div>
   );
 }
 
-/** Review, label and archive from the Library (P2a A1); same endpoints as the scene tabs. */
+/**
+ * Label, archive, and (P6) move a library asset to another folder, or save a production image
+ * or clip to the Library. Review status lives in production only (no status in the Library).
+ */
 function AssetActions({
   asset,
-  collections,
-  activeCollectionId,
+  folders,
 }: {
   readonly asset: AssetRow;
-  readonly collections: readonly CollectionDto[];
-  readonly activeCollectionId: string | null;
+  readonly folders: readonly LibraryFolderDto[];
 }) {
   const t = useT();
   const router = useRouter();
@@ -101,6 +249,11 @@ function AssetActions({
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
   const [confirmArchive, setConfirmArchive] = useState(false);
+  const library = asset.projectId === null;
+  const promotable =
+    !library &&
+    (asset.assetType === 'image' || asset.assetType === 'video') &&
+    asset.archivedAt === null;
 
   async function act(
     method: 'POST' | 'PATCH' | 'PUT' | 'DELETE',
@@ -132,32 +285,9 @@ function AssetActions({
   if (asset.archivedAt !== null) {
     return <p className="muted small-text">{t('library.archivedReadOnly')}</p>;
   }
+  const others = folders.filter((f) => f.id !== asset.folderId);
   return (
     <div className="image-toolbar" aria-label={t('library.actions')}>
-      {REVIEWABLE.has(asset.assetType) && (
-        <>
-          <button
-            type="button"
-            className="btn primary"
-            disabled={busy || asset.approvalStatus === 'approved'}
-            onClick={() =>
-              void act('POST', `/assets/${asset.id}/approve`, {}, t('library.approved'))
-            }
-          >
-            <Icon name="check" /> {t('library.approve')}
-          </button>
-          <button
-            type="button"
-            className="btn danger"
-            disabled={busy || asset.approvalStatus === 'rejected'}
-            onClick={() =>
-              void act('POST', `/assets/${asset.id}/reject`, {}, t('library.rejected'))
-            }
-          >
-            <Icon name="reject" /> {t('library.reject')}
-          </button>
-        </>
-      )}
       {editing ? (
         <form className="image-toolbar" onSubmit={saveLabel}>
           <label className="field">
@@ -223,42 +353,59 @@ function AssetActions({
           {t('library.archive')}
         </button>
       )}
-      {collections.length > 0 && (
+      {library && others.length > 0 && (
         <label className="field">
-          {t('library.addToCollection')}
+          {t('library.moveToFolder')}
           <select
             value=""
             disabled={busy}
             onChange={(e) => {
-              const c = collections.find((x) => x.id === e.target.value);
-              if (c) {
+              const f = others.find((x) => x.id === e.target.value);
+              if (f) {
                 void act(
-                  'PUT',
-                  `/collections/${c.id}/assets/${asset.id}`,
-                  {},
-                  t('library.addedTo', { name: c.name }),
+                  'PATCH',
+                  `/assets/${asset.id}`,
+                  { folderId: f.id },
+                  t('library.movedTo', { name: folderLabel(t, f) }),
                 );
               }
             }}
           >
             <option value="">{t('library.choose')}</option>
-            {collections.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name}
+            {others.map((f) => (
+              <option key={f.id} value={f.id}>
+                {folderLabel(t, f)}
               </option>
             ))}
           </select>
         </label>
       )}
-      {activeCollectionId && (
-        <button
-          type="button"
-          className="btn ghost"
-          disabled={busy}
-          onClick={() => void removeFromCollection(activeCollectionId)}
-        >
-          {t('library.removeFromCollection')}
-        </button>
+      {promotable && folders.length > 0 && (
+        <label className="field">
+          {t('library.saveToLibrary')}
+          <select
+            value=""
+            disabled={busy}
+            onChange={(e) => {
+              const f = folders.find((x) => x.id === e.target.value);
+              if (f) {
+                void act(
+                  'POST',
+                  `/assets/${asset.id}/save-to-library`,
+                  { folderId: f.id },
+                  t('library.savedTo', { name: folderLabel(t, f) }),
+                );
+              }
+            }}
+          >
+            <option value="">{t('library.choose')}</option>
+            {folders.map((f) => (
+              <option key={f.id} value={f.id}>
+                {folderLabel(t, f)}
+              </option>
+            ))}
+          </select>
+        </label>
       )}
       {error && (
         <span className="form-error" role="alert">
@@ -267,15 +414,6 @@ function AssetActions({
       )}
     </div>
   );
-
-  async function removeFromCollection(collectionId: string) {
-    await act(
-      'DELETE',
-      `/collections/${collectionId}/assets/${asset.id}`,
-      undefined,
-      t('library.removed'),
-    );
-  }
 }
 
 const SOURCE_LABEL: Readonly<Record<AssetDto['sourceType'], MessageKey>> = {
@@ -378,12 +516,10 @@ function MediaPreview({ asset }: { readonly asset: AssetDto }) {
 
 function LineagePanel({
   asset,
-  collections,
-  activeCollectionId,
+  folders,
 }: {
   readonly asset: AssetRow;
-  readonly collections: readonly CollectionDto[];
-  readonly activeCollectionId: string | null;
+  readonly folders: readonly LibraryFolderDto[];
 }) {
   const t = useT();
   const locale = useLocale();
@@ -392,8 +528,6 @@ function LineagePanel({
     <section className="card lib-detail" aria-label={t('library.lineage')}>
       <div className="card-head">
         <h3>{nameOf(asset)}</h3>
-        <span className="spacer" />
-        <ApprovalPill status={asset.approvalStatus} />
       </div>
       <div className="card-body col lib-detail-body">
         {isImage(asset) ? (
@@ -402,19 +536,12 @@ function LineagePanel({
         ) : (
           <MediaPreview asset={asset} />
         )}
-        {asset.canEdit && (
-          <AssetActions
-            key={asset.id}
-            asset={asset}
-            collections={collections.filter((c) => c.projectId === asset.projectId)}
-            activeCollectionId={activeCollectionId}
-          />
-        )}
+        {asset.canEdit && <AssetActions key={asset.id} asset={asset} folders={folders} />}
         <div className="col">
           <span className="eyebrow">{t('library.lineage')}</span>
           <dl className="kv lineage">
-            <dt>{t('library.dt.project')}</dt>
-            <dd>{asset.projectName}</dd>
+            <dt>{asset.projectId === null ? t('library.dt.folder') : t('library.dt.project')}</dt>
+            <dd>{asset.place}</dd>
             <dt>{t('library.dt.source')}</dt>
             <dd>
               {t(SOURCE_LABEL[asset.sourceType])} {asset.assetType}
@@ -531,13 +658,11 @@ function LineagePanel({
 /** Asset grid (or list) with the selected asset's details and lineage beside it. */
 export function AssetBrowser({
   assets,
-  collections = [],
-  activeCollectionId = null,
+  folders = [],
   view = 'grid',
 }: {
   readonly assets: readonly AssetRow[];
-  readonly collections?: readonly CollectionDto[];
-  readonly activeCollectionId?: string | null;
+  readonly folders?: readonly LibraryFolderDto[];
   readonly view?: 'grid' | 'list';
 }) {
   const t = useT();
@@ -619,9 +744,8 @@ export function AssetBrowser({
                     {asset.assetType === 'reference'
                       ? t('library.reference')
                       : t(SOURCE_LABEL[asset.sourceType])}{' '}
-                    · {formatBytes(asset.sizeBytes)} · {asset.projectName}
+                    · {formatBytes(asset.sizeBytes)} · {asset.place}
                   </span>
-                  <ApprovalPill status={asset.approvalStatus} />
                 </span>
               </button>
             </li>
@@ -630,11 +754,7 @@ export function AssetBrowser({
       </ul>
       <aside className="lib-aside">
         {selected ? (
-          <LineagePanel
-            asset={selected}
-            collections={collections}
-            activeCollectionId={activeCollectionId}
-          />
+          <LineagePanel asset={selected} folders={folders} />
         ) : (
           <section className="card pad empty">
             <span className="em-ic">
