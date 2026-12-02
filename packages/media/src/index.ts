@@ -5,3 +5,4 @@ export * from './captions.js';
 export * from './render.js';
 export * from './qc.js';
 export * from './selftest.js';
+export * from './frame.js';

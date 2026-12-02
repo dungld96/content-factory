@@ -44,7 +44,7 @@ through Vercel (V2); cost reports beyond the per-call lookup.
 | P7a-1 | `@acf/ai-core/vercel`: LLM adapter, error mapping, generation lookup, key check; fixtures and contract tests; mock provider |
 | P7a-2 | Registry: `vercel` provider row, `/v1/models` import (prices, tiers), env config, cost reconciliation job                   |
 | P7a-3 | Settings: key status with balance, import from Vercel, gateway switch includes Vercel; docs                                 |
-| P7b   | Images, after the paid smoke call (separate review)                                                                         |
+| P7b   | Images (Seedream), after the paid smoke call: implemented 2026-12-03, see §4                                                |
 
 ## 3. Risks
 
@@ -118,3 +118,39 @@ the call's cost (verification record §6), so `VercelLlmProvider` reads it first
 and uses the generation lookup only as a fallback; this resolves the V3 deviation for normal
 calls (cost recorded `reported` at completion, equal to the estimate). Contract tests 20/20.
 Routes are not switched: the pilot models need purchased credits.
+
+**P7b — keyframe images (Seedream), 2026-12-03.** Unblocked by the owner buying AI Gateway
+credits (the free tier refuses every image model, verification record §8). Decided by
+recommendation (owner: "làm tiếp đi"), within V1–V8:
+
+- **Protocol.** The `/v1/images/*` endpoints document neither sizes nor reference images, so
+  `VercelImageProvider` (`@acf/ai-core/vercel`) speaks the gateway's own image protocol, as
+  `@ai-sdk/gateway` does: `POST /v4/ai/image-model` (same origin as `AI_GATEWAY_BASE_URL`), model
+  in `ai-model-id`, references in `files`, explicit `size` from the MixRoute Seedream size table
+  (1.5K/2K, all ≤ 2.6 MP), `providerOptions.bytedance.watermark: false` (without it Seedream
+  stamps "AI generated" on the image). One image per call, no seed.
+- **Seedream only.** Other families take other options; the import refuses them. Seedream 5.5 is
+  verified live; other Seedream versions import with a "not verified live" warning.
+- **Cost.** Read from the response (`providerMetadata.gateway.cost`), generation lookup as
+  fallback, estimate only when neither answers. The import records `pricing.image` (5.5:
+  $0.035/image) as the estimate rather than the ≤ 2.6 MP tier ($0.02): with one reference image
+  Vercel billed $0.028 and the list states no reference price.
+- **ZDR.** Vercel lists every Seedream model with `zdr: none`. `supportsZeroDataRetention` is now
+  per task: Vercel keeps ZDR for text only, so a ZDR image route is never switched to Vercel
+  (gateway switch: `zdr_required`) and `route set --zdr` refuses it; the adapter also refuses a
+  ZDR request before sending.
+- **Settings / CLI.** Import › Vercel offers Image models; `pnpm ai:registry model
+import-vercel-images <key>... [--tier] [--apply]`. Image models start disabled, as every import.
+- Import fix found live: image entries list `context_window: 0` / `max_tokens: 0`; the list
+  schema accepted only positive values and refused them. 0 now means "not stated".
+
+Evidence: contract tests 29/29 (new: body, refusals, headers/endpoint, cost from the response,
+lookup fallback, live 403 shape, empty output); `vercel-catalog.test.ts` (image plans);
+gateway-switch test for text-only ZDR; full unit suite passes except the two Windows-environment
+files (`deploy/backup.test.ts` EFTYPE, `packages/media` caption render). Live: `pnpm ai:registry
+smoke-image bytedance/seedream-5.5 --provider vercel --resolution 2K --max-cost-usd 0.08` → 1152×2048
+PNG in 21 s, no watermark, cost **reported $0.02**. Spend on P7b checks: $0.076 (two direct
+probes at $0.028 with a reference, one smoke at $0.02). Not run: API integration/E2E suites.
+
+Video (P7c) has its own design package: `docs/design/P7c-design-review-package.md` (implemented
+2026-12-03, results in its §6).

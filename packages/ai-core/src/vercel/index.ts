@@ -11,3 +11,20 @@ export {
   type VercelGenerationCost,
 } from './generation-cost.js';
 export { buildVercelChatBody, usageCostOf, VercelLlmProvider } from './llm-provider.js';
+export {
+  buildVercelImageBody,
+  isVercelSeedreamModel,
+  VercelImageProvider,
+  vercelImageCostOf,
+  vercelImageEndpoint,
+  vercelImageResponseSchema,
+} from './image-provider.js';
+export {
+  buildVercelVideoBody,
+  decodeJobId as decodeVercelVideoJobId,
+  encodeJobId as encodeVercelVideoJobId,
+  VERCEL_INLINE_FRAME_MAX_BYTES,
+  VERCEL_VIDEO_RESOLUTION,
+  VERCEL_VIDEO_START_MAX_BYTES,
+  VercelVideoProvider,
+} from './video-provider.js';

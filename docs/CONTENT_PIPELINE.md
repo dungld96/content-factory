@@ -34,6 +34,10 @@ draft → scripting → script_review → storyboarding → storyboard_review
 - A rejected render returns to `asset_review`.
 - Scripts can be regenerated from `draft`, `needs_input`, `script_review`, `storyboard_review`
   or `asset_review`. Scene media and renders can be redone after review, approval or export.
+- A storyboard can be regenerated from `script_review`, `storyboard_review`, `asset_review`,
+  `quality_review`, `approved` or `exported`, and its scenes edited at any time. Either makes a
+  new version waiting for gate 2; the approved storyboard, its media and any approved render stay
+  in use until the new version is approved. Scenes that stay the same reuse their media.
 - `researching`, `planning`, `failed` and `canceled` exist in the enum but no step uses them yet.
 
 ## 3. Steps

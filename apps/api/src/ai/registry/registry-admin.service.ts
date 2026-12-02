@@ -47,15 +47,21 @@ export const VERCEL_PROVIDER_ROW = {
   termsUrl: 'https://vercel.com/legal/terms',
   dataPolicyUrl: 'https://vercel.com/docs/ai-gateway/security-and-compliance/zdr',
   notes:
-    'OpenAI-compatible gateway (text in P7a). Provider list prices, no markup; each call’s cost is read from GET /v1/generation (estimate when not ready in time). Per-request zero data retention and no-training options.',
+    'Gateway for text (P7a) and Seedream images (P7b). Provider list prices, no markup; each call’s cost is read from the response (GET /v1/generation as fallback; estimate when neither is ready). Per-request zero data retention and no-training options (text; Seedream has no ZDR endpoint).',
 } as const;
 
 /**
- * Gateways that can restrict a call to zero-data-retention endpoints (M4 decision G9). MixRoute
- * cannot (P5 decision G5): a ZDR route never moves to it.
+ * Whether a gateway can restrict a task's calls to zero-data-retention endpoints (M4 decision
+ * G9). MixRoute cannot (P5 decision G5). Vercel can for text only: its image models (Seedream)
+ * are listed with `zdr: none` (P7b; verification record §8). A ZDR route never moves to a gateway
+ * that cannot serve it.
  */
-export function supportsZeroDataRetention(providerKey: string): boolean {
-  return providerKey !== MIXROUTE_PROVIDER_ROW.key;
+export function supportsZeroDataRetention(providerKey: string, task: string): boolean {
+  if (providerKey === MIXROUTE_PROVIDER_ROW.key) return false;
+  if (providerKey === VERCEL_PROVIDER_ROW.key) {
+    return task !== 'image_generation' && task !== 'video_generation' && task !== 'tts_generation';
+  }
+  return true;
 }
 
 /** A gateway's registry row, created disabled on first import. */
@@ -284,9 +290,9 @@ export class RegistryAdminService {
       if (!model.capabilities.some((c) => c.capability === needed)) {
         throw new RegistryAdminError(`${providerKey}/${modelKey} has no ${needed} capability`);
       }
-      if (zeroDataRetention && !supportsZeroDataRetention(providerKey)) {
+      if (zeroDataRetention && !supportsZeroDataRetention(providerKey, task)) {
         throw new RegistryAdminError(
-          `${providerKey} cannot restrict calls to zero-data-retention endpoints`,
+          `${providerKey} cannot restrict ${task} calls to zero-data-retention endpoints`,
         );
       }
       checked.push({ ...entry, model });
@@ -659,12 +665,17 @@ export class RegistryAdminService {
       sourceUrl: (modelKey: string) => string;
       now?: Date;
       by?: RegistryChangeBy;
+      /** The gateway the plan comes from (default OpenRouter; Vercel video in P7c). */
+      provider?: ProviderRow;
+      /** Data-policy note stored on each model (default: OpenRouter's). */
+      dataPolicyNotes?: string;
     },
   ): Promise<ImportOutcome[]> {
     const now = options.now ?? new Date();
+    const row = options.provider ?? OPENROUTER_PROVIDER_ROW;
     const provider = await this.prisma.aiProvider.upsert({
-      where: { key: OPENROUTER_PROVIDER_ROW.key },
-      create: { ...OPENROUTER_PROVIDER_ROW, status: 'disabled' },
+      where: { key: row.key },
+      create: { ...row, status: 'disabled' },
       update: {},
       select: { id: true },
     });
@@ -678,6 +689,7 @@ export class RegistryAdminService {
               options.tier,
               options.sourceUrl(entry.modelKey),
               now,
+              options.dataPolicyNotes,
             )
           : { modelKey: entry.modelKey, action: 'refused', newPrices: 0, detail: [entry.reason] },
       );
@@ -692,6 +704,7 @@ export class RegistryAdminService {
     tier: AiQualityTier | undefined,
     sourceUrl: string,
     now: Date,
+    dataPolicyNotes: string | undefined,
   ): Promise<ImportOutcome> {
     const capability = m.kind === 'video' ? ('video_generation' as const) : ('tts' as const);
     return this.prisma.$transaction(async (tx) => {
@@ -715,9 +728,10 @@ export class RegistryAdminService {
         // An operator-set minimum billed duration is not in the catalog: keep it on re-import.
         mediaConstraints: { ...m.constraints, ...keptMinimum(existing?.mediaConstraints) },
         dataPolicyNotes:
-          m.kind === 'video'
+          dataPolicyNotes ??
+          (m.kind === 'video'
             ? 'Requests send data_collection=deny. No video endpoint offers ZDR: the provider retains inputs and outputs briefly (verification record §1).'
-            : 'Requests send data_collection=deny and zdr=true (decision V2).',
+            : 'Requests send data_collection=deny and zdr=true (decision V2).'),
       };
       const model = existing
         ? await tx.aiModel.update({ where: { id: existing.id }, data: metadata })
@@ -767,7 +781,7 @@ export class RegistryAdminService {
   }
 }
 
-/** `{ minBilledSeconds }` of stored video constraints, if set. */
+/** `{ minBilledSeconds }` of stored video constraints, if set (operator-set, kept on re-import). */
 function keptMinimum(stored: unknown): { minBilledSeconds?: number } {
   const parsed = videoConstraintsSchema.safeParse(stored);
   return parsed.success && parsed.data.minBilledSeconds !== undefined

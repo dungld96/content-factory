@@ -1181,7 +1181,7 @@ export const VI: Readonly<Record<keyof typeof EN, string>> = {
   'import.gw.mixroute': 'MixRoute (mọi model văn bản; ảnh: Seedream, Gemini)',
   'import.gw.vercel': 'Vercel AI Gateway (model văn bản, bảng giá công khai)',
   'import.keysHintVercel':
-    '(mã Vercel như trong danh sách model, ví dụ anthropic/claude-haiku-5.5. Giá lấy từ danh sách của Vercel; chi phí được đọc theo từng lần gọi)',
+    '(mã Vercel như trong danh sách model, ví dụ anthropic/claude-haiku-5.5, hoặc bytedance/seedream-5.5 cho ảnh. Giá lấy từ danh sách của Vercel; chi phí được đọc theo từng lần gọi)',
   'import.keysHintMixroute':
     '(mã MixRoute như trên mixroute.ai/models, ví dụ qwen3-max. Model ngoài danh sách đã xác minh chưa có giá: thêm bằng "Thêm giá")',
   'import.catalog': 'Danh mục',
@@ -1512,6 +1512,10 @@ export const VI: Readonly<Record<keyof typeof EN, string>> = {
   'ws.board.label': 'Storyboard phiên bản {version}',
   'ws.board.title': 'Storyboard · Phiên bản {version}',
   'ws.board.meta': '{scenes} scene · tổng {seconds} giây · {source}',
+  'ws.board.approvedEditHint':
+    'Storyboard này đã duyệt và đang dùng. Sửa một scene hoặc tạo lại sẽ tạo phiên bản mới chờ duyệt; phiên bản này vẫn được dùng cho tới khi bạn duyệt bản mới. Các scene không đổi giữ nguyên ảnh, clip và lời dẫn.',
+  'ws.board.newVersionHint':
+    'Phiên bản {current} vẫn được dùng cho tới khi bạn duyệt phiên bản {next}. Các scene không đổi giữ nguyên ảnh, clip và lời dẫn.',
   'ws.board.generating': 'Đang tạo storyboard…',
   'ws.board.scenes': 'Các scene',
   'ws.board.sceneTag': 'SCENE {number} · {start}–{end}s',
@@ -1610,6 +1614,8 @@ export const VI: Readonly<Record<keyof typeof EN, string>> = {
     'Model chia kịch bản đã duyệt thành các scene kèm cảnh quay và prompt. Storyboard chờ bạn duyệt (cổng 2).',
   'pc.regenerateBoardDesc':
     'Viết một phiên bản storyboard mới từ kịch bản đã duyệt. Các phiên bản cũ vẫn giữ; phiên bản mới chờ bạn duyệt.',
+  'pc.regenerateApprovedBoardDesc':
+    'Viết một phiên bản storyboard mới từ kịch bản đã duyệt. Storyboard đã duyệt và media của nó vẫn được dùng cho tới khi bạn duyệt bản mới; các scene không đổi dùng lại ảnh, clip và lời dẫn, không tốn thêm phí.',
   'pc.title': 'Tiêu đề',
   'pc.hook': 'Câu mở đầu',
   'pc.voiceOver': 'Lời dẫn',

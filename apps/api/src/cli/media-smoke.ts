@@ -16,6 +16,7 @@ import {
   type VideoJobState,
   type VideoRequest,
   type VideoResolution,
+  videoOutputBox,
 } from '@acf/ai-core';
 import {
   createTtsProviders,
@@ -28,7 +29,7 @@ import {
 } from '@acf/ai-runtime';
 import { loadApiEnv, mediaTools } from '@acf/config';
 import type { PrismaClient } from '@acf/database';
-import { inspectAudio, inspectVideoFile } from '@acf/media';
+import { inspectAudio, inspectVideoFile, prepareInlineFrame } from '@acf/media';
 import { inspectImage } from '@acf/storage';
 
 import type { CliIo } from './ai-registry-cli.js';
@@ -151,6 +152,23 @@ export async function smokeVideo(
     const supported = candidate?.videoConstraints?.durations ?? [];
     const wanted = values.duration === undefined ? 4 : Number(values.duration);
     const duration = chooseVideoDuration(wanted, supported) ?? supported[0] ?? wanted;
+    // As the worker does (P7c C2): a model with an inline-frame cap gets a JPEG that fits it.
+    const cap = candidate?.videoConstraints?.maxInlineFrameBytes;
+    if (firstFrame && cap !== undefined) {
+      const box = videoOutputBox(resolution, '9:16');
+      const frame = await prepareInlineFrame({
+        bytes: firstFrame.bytes,
+        mimeType: firstFrame.mimeType,
+        maxWidth: box.width,
+        maxHeight: box.height,
+        maxBytes: cap,
+        tools: mediaTools(env),
+      });
+      io.out(
+        `• first frame prepared: ${String(frame.width)}x${String(frame.height)} JPEG, ${String(frame.bytes.byteLength)} bytes`,
+      );
+      firstFrame = { mimeType: frame.mimeType, bytes: frame.bytes };
+    }
     request = {
       modelKey: base.modelKey,
       prompt: SMOKE_VIDEO_PROMPT,

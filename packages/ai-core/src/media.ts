@@ -315,6 +315,11 @@ export interface VideoConstraints {
   readonly seed: boolean;
   /** Seconds billed at least per clip (operator-set from observed billing); absent = none. */
   readonly minBilledSeconds?: number | undefined;
+  /**
+   * The first frame is sent inline under a request cap (P7c C2): the worker scales it to the
+   * clip's output size and re-encodes it as JPEG of at most this many bytes. Absent = sent as is.
+   */
+  readonly maxInlineFrameBytes?: number | undefined;
 }
 
 export const videoConstraintsSchema = z
@@ -331,8 +336,26 @@ export const videoConstraintsSchema = z
      * benchmark, e.g. 5 s for Kling v3.0; not in the catalog). Set by the operator; absent = none.
      */
     minBilledSeconds: z.number().int().positive().max(600).optional(),
+    /** See {@link VideoConstraints.maxInlineFrameBytes}. */
+    maxInlineFrameBytes: z
+      .number()
+      .int()
+      .min(16 * 1024)
+      .max(20 * 1024 * 1024)
+      .optional(),
   })
   .strict();
+
+/** Output pixel box of a clip, portrait or landscape by its aspect ratio (P7c frame preparation). */
+export function videoOutputBox(
+  resolution: VideoResolution,
+  aspectRatio: string,
+): { width: number; height: number } {
+  const short = resolution === '480p' ? 480 : resolution === '720p' ? 720 : 1080;
+  const long = resolution === '480p' ? 854 : resolution === '720p' ? 1280 : 1920;
+  if (aspectRatio === '1:1') return { width: short, height: short };
+  return aspectRatio === '9:16' ? { width: short, height: long } : { width: long, height: short };
+}
 
 /**
  * Billed clip length for a scene (decision V5): the smallest supported duration that covers the

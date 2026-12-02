@@ -185,7 +185,13 @@ permissions are redesigned. The Library shows no review status. P6a–P6c implem
 `docs/design/p7/vercel-ai-gateway-verification.md`). P7a implemented: text adapter
 (`@acf/ai-core/vercel`), cost read per call from `GET /v1/generation` (estimate when not ready),
 ZDR options, `/credits` key check, import from Vercel's public model list, `AI_GATEWAY_API_KEY`.
-P7b (images) waits for a budget-capped paid smoke call. No live call made yet.
+P7b implemented 2026-12-03 (owner bought credits): Seedream images through `POST /v4/ai/image-model`
+(`VercelImageProvider`), cost read from the response, no watermark, no ZDR for images (Vercel keeps
+ZDR for text only); live smoke passed ($0.02/image). P7c implemented 2026-12-03
+(`docs/design/P7c-design-review-package.md`, C1–C9): `VercelVideoProvider` (start/status, inline
+JPEG first frame within `maxInlineFrameBytes`), import of image-to-video models that take base64
+(Settings › Import › Vercel › Video, `model import-vercel-videos`). No model is routed: the owner
+adds models.
 
 Open items:
 - Off-server backups wait for the backup destination (rclone remote).

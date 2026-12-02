@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import { promisify } from 'node:util';
 
@@ -203,7 +204,10 @@ export async function recreateDatabaseFromMigrations(urls: DatabaseRoleUrls): Pr
   const { database } = credentialsFromUrl('DATABASE_MIGRATION_URL', urls.migratorUrl);
   await dropDatabase(urls.adminUrl, database);
   await bootstrapDatabase(urls);
-  await execFileAsync('pnpm', ['exec', 'prisma', 'migrate', 'deploy'], {
+  // The Prisma CLI's JS entry with the current Node binary, as in scripts/db-setup.mjs: on Windows
+  // `pnpm` is a .cmd shim that execFile cannot launch without a shell.
+  const prismaCli = createRequire(import.meta.url).resolve('prisma/build/index.js');
+  await execFileAsync(process.execPath, [prismaCli, 'migrate', 'deploy'], {
     cwd: PACKAGE_DIR,
     env: { ...process.env, DATABASE_MIGRATION_URL: urls.migratorUrl },
   });

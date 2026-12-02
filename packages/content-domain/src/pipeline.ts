@@ -69,6 +69,11 @@ const STORYBOARD_START: ReadonlySet<ContentStatus> = new Set([
   'script_review',
   'storyboard_review',
   'asset_review',
+  // Rework an approved storyboard after a render: the approved version and render stay in use
+  // until the new version is approved; identical scenes reuse their media.
+  'quality_review',
+  'approved',
+  'exported',
 ]);
 /** M4: image generation starts once the storyboard is approved (gate 2, checked separately). */
 const IMAGES_START: ReadonlySet<ContentStatus> = new Set([

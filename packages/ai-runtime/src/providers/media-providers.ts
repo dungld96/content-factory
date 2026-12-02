@@ -6,6 +6,7 @@ import {
   OpenRouterVideoProvider,
   type OpenRouterConfig,
 } from '@acf/ai-core/openrouter';
+import { VERCEL_PROVIDER_KEY, VercelVideoProvider } from '@acf/ai-core/vercel';
 import type { AiProviderEnv } from '@acf/config';
 
 function openRouterConfig(env: AiProviderEnv, timeoutMs: number): OpenRouterConfig | null {
@@ -20,11 +21,21 @@ function openRouterConfig(env: AiProviderEnv, timeoutMs: number): OpenRouterConf
   };
 }
 
-/** The video adapters this deployment has credentials for (M5 design §3.2). */
+/** The video adapters this deployment has credentials for (M5 design §3.2; P7c). */
 export function createVideoProviders(env: AiProviderEnv): ReadonlyMap<string, VideoProvider> {
   const providers = new Map<string, VideoProvider>();
   const config = openRouterConfig(env, env.OPENROUTER_VIDEO_TIMEOUT_MS);
   if (config) providers.set(OPENROUTER_PROVIDER_KEY, new OpenRouterVideoProvider(config));
+  if (env.AI_GATEWAY_API_KEY !== undefined) {
+    providers.set(
+      VERCEL_PROVIDER_KEY,
+      new VercelVideoProvider({
+        apiKey: env.AI_GATEWAY_API_KEY,
+        baseUrl: env.AI_GATEWAY_BASE_URL,
+        timeoutMs: env.AI_GATEWAY_TIMEOUT_MS,
+      }),
+    );
+  }
   return providers;
 }
 

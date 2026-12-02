@@ -87,3 +87,110 @@ plan/model/ZDR restrictions; `429` `rate_limit_exceeded` (sometimes `retry-after
   - The adapter now reads `usage.cost` first and keeps the lookup as a fallback; the rerun was
     recorded `cost_status = reported`.
 - Spend on these checks: three successful calls, about $0.0006 in total.
+
+## 7. Video and speech over HTTP (2026-12-02)
+
+Context7 (`/websites/vercel_ai-gateway`, `/vercel/ai`) returns only AI SDK-level docs
+(`experimental_generateVideo` parameters, polling, webhooks); its "endpoint" labels are not wire
+paths. The wire protocol comes from the open-source provider `@ai-sdk/gateway` **4.0.160**
+(Apache-2.0; `packages/gateway/src/gateway-video-model.ts`, `gateway-speech-model.ts`,
+`gateway-provider.ts` on `vercel/ai` main):
+
+- Base URL **`https://ai-gateway.vercel.sh/v4/ai`** (not `/v1`). Common headers:
+  `Authorization: Bearer <key>`, `ai-gateway-protocol-version: 0.0.1`,
+  `ai-gateway-auth-method: api-key`, `ai-model-id: <model>`.
+- **Video** (`ai-video-model-specification-version: 4`):
+  - `POST /video-model/start` → JSON `{ operation (opaque), warnings?, providerMetadata? }`;
+    optional `callbackUrl` for a webhook (signed `x-ai-gateway-signature`).
+  - `POST /video-model/status` with `{ operation }` → `status` `pending` | `completed`
+    (`videos[]`: `{type:'url',url,mediaType}` | `{type:'base64',data,mediaType}` | `uploaded`) |
+    `error` (`error` string) | `cancelled`.
+  - `POST /video-model` (blocking) answers one SSE event (`result` or `error` with
+    `message, errorType, statusCode`).
+  - Body: `prompt` (text), `n`, `aspectRatio`, `resolution`, `duration`, `fps`, `seed`,
+    `generateAudio`, `providerOptions`, `image` (a file: URL, or `{type:'file', data:<base64>,
+mediaType}`), `frameImages`, `inputReferences`.
+  - Docs: the start request is persisted and **capped at 300 KiB**; inline base64 images over it
+    fail with 413, "use hosted URLs". A keyframe must therefore be a URL reachable by Vercel or a
+    small re-encoded JPEG. Video needs a **$10 minimum credit balance**; ZDR rejects async jobs.
+  - Image-to-video models listed today: Veo 3.1 / 3.1 Fast, Seedance 2.0/2.5 (+fast, mini),
+    Kling 3.0 i2v, Wan 3.0, MiniMax H3, Grok Imagine (Veo 3.1 Lite is text-to-video only).
+- **Speech** (`ai-speech-model-specification-version: 4`): `POST /speech-model` with `{ text,
+voice?, outputFormat?, instructions?, speed?, language?, providerOptions? }` → `{ audio
+(string, base64 per the docs page), warnings?, usage?, providerMetadata? }`; no media type in the
+  response. Streaming speech is a WebSocket (`wss…/speech-model?ai-model-id=`). 25 speech models
+  (ElevenLabs, OpenAI tts-1/-hd, Gemini 3.8 Flash TTS, Microsoft MAI Voice, Fish Audio, …).
+- Still unknown until a live call: where video/speech **cost** is reported (`usage`,
+  `providerMetadata.gateway`, or only `/v1/generation`), the exact error body of `/v4/ai`, and
+  whether the free tier covers any speech model.
+
+## 8. Image smoke attempt (2026-12-03, owner's key)
+
+- Wire protocol (from `@ai-sdk/gateway` 4.0.160 `gateway-image-model.ts`): `POST
+https://ai-gateway.vercel.sh/v4/ai/image-model`, headers as §7 plus
+  `ai-image-model-specification-version: 4`; body `{ prompt, n, size?, aspectRatio?, seed?,
+files?: [{type:'file', mediaType, data:<base64>} | {type:'url', url}], mask?, providerOptions? }`
+  → `{ images: [base64…], warnings?, providerMetadata?, usage?, isRetryable? }`. `files` is where
+  reference images go.
+- `GET /v1/credits` before the call: balance `4.98`, used `0.0195`.
+- One call to `bytedance/seedream-5.5` (1080x1920, one 512x512 PNG reference): **HTTP 403**,
+  `type no_providers_available`, `name RestrictedModelsError`, "Free tier users do not have access
+  to this model". `providerMetadata.gateway.routing` shows `providerAttemptCount 0`, so nothing was
+  sent to the provider; a `generationId` is still returned. No charge expected.
+- `/v1/models` lists no image or video model tagged `free`; Vercel's pricing page: "To use any
+  other model, purchase AI Gateway Credits. Once you purchase credits, your account transitions to
+  the paid tier and the monthly free credit no longer applies." Video additionally needs a $10
+  minimum balance (§7).
+- The owner then bought credits (balance 14.98). Same call: **HTTP 200** in 14.7 s, one PNG
+  **1080x1920** (size honoured), the reference visibly used (files work), `warnings: []`,
+  `usage: { outputTokens: 8100 }` (= 1080·1920 / 256). **Cost in the response**:
+  `providerMetadata.gateway.cost: "0.028"` (also `marketCost`, `gatewayCost`, `inferenceCost`,
+  `outputInferenceCost`), plus `generationId` and `routing.canonicalSlug`.
+- The image carried an **"AI generated" watermark** (bottom right). A second call with
+  `providerOptions: { bytedance: { watermark: false } }` (the option Vercel documents for Seedance)
+  returned a clean image, same cost $0.028.
+- Through the adapter (`smoke-image … --provider vercel --resolution 2K`, no reference): 1152x2048
+  PNG in 21 s, cost **$0.02**. The $0.008 difference is the one reference image; `/v1/models`
+  lists no reference price. Not checked: several references, other Seedream versions, ZDR (the
+  list says `zdr: none` for every Seedream model).
+- Image entries of `/v1/models` list `context_window: 0` and `max_tokens: 0`.
+- Spend on these checks: $0.076.
+
+## 9. Video models for image-to-video (2026-12-03, `GET /v1/models`, free)
+
+- Video entries now carry `video_capabilities`: `supported_operations` (`text-to-video`,
+  `image-to-video`, `first-last-frame`, `reference-to-video`, `extend-video`),
+  `supported_resolutions`, `supported_aspect_ratios`, `supported_durations_seconds`,
+  `generate_audio`, `supported_fps`, and `input_limits.image` (`max_count`, `max_file_size_mb`,
+  `supported_formats`, `supported_sources`: `url`, `base64`, `buffer`).
+- Veo 3.1 Lite lists `text-to-video` only (confirms §3). Image-to-video with a **base64** image
+  source: Veo 3.1 / 3.1 Fast, Wan 3.0 (+ prime), Kling 2.5 turbo / 2.6 / 3.0 i2v, Grok Imagine
+  Video (+ 1.5, 1.5 lite), HeyGen Video 1, FLUX 3 Video. **URL only**: Seedance (all), Wan 2.6 i2v,
+  MiniMax H3.
+- Prices: `video_duration_pricing` (per second, by `resolution`, `audio`, `mode`) for most models;
+  Seedance 2.x uses `video_token_pricing` (per 1M tokens, with/without video input, minimum token
+  floors). ZDR: Veo and Wan list `zdr: all`; the others `none` (and ZDR rejects async jobs, §7).
+- Candidate list and the proposal: `docs/design/P7c-design-review-package.md`.
+
+## 10. Video smoke (P7c-0, 2026-12-03, owner's key; one clip, owner's limit)
+
+- `spacexai/grok-imagine-video-1.5-lite`, image-to-video from a 720x1280 JPEG keyframe (80 KB;
+  start body 107,525 bytes, under the 300 KiB cap), `aspectRatio: '9:16'`, `duration: 5`,
+  `generateAudio: false`, `resolution: '720x1280'`.
+- `POST /v4/ai/video-model/start` → **HTTP 202** in 3 s: `{ operation: { gatewayJobId: "job_…" },
+  providerMetadata.gateway.asyncJob: { jobId, status: "queued" }, warnings: [] }`. The operation
+  is a small JSON object (49 characters serialized): it fits `provider_job_id` (200), no migration
+  (C8).
+- `POST /status { operation }` → `pending` (asyncJob `running`, `attempts`) for ~20 s, then
+  `completed` at 30 s: `videos: [{ type: "url", mediaType: "video/mp4", url: "https://vidgen.x.ai/…" }]`,
+  `asyncJob.result.expiresAt` (+24 h), `generationId`. Download HTTP 200, 681 KB MP4 (H.264, 24 fps,
+  5.04 s; plus an attached MJPEG cover stream).
+- **No cost in the status response.** `GET /v1/generation?id=…` answered immediately after
+  completion: `total_cost: 0.11`, `provider_name: xai`, `generation_time: 20317` ms. Credits went
+  from 14.9045 to 14.7945.
+- **Resolution not honoured: output 400x736 (480p class)**, no warning. Vercel's docs give the
+  standard field in landscape form only (`'854x480'`, `'1280x720'`, `'1920x1080'`, also for
+  Seedance), and an unrecognised value falls back to the 480p default silently. The adapter maps
+  `480p`/`720p`/`1080p` to those strings; the worker's FFprobe check of the output dimensions
+  catches a mismatch. Not re-run (owner limited the smoke to one clip).
+- Spend: $0.11.

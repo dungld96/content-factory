@@ -169,6 +169,16 @@ const jobsOf = (scenes: readonly SceneJobs[] | undefined): GenerationJobDto[] =>
     return job ? [job] : [];
   });
 
+/** Statuses a storyboard job may start from (mirrors `STORYBOARD_START` in content-domain). */
+const STORYBOARD_START: ReadonlySet<string> = new Set([
+  'script_review',
+  'storyboard_review',
+  'asset_review',
+  'quality_review',
+  'approved',
+  'exported',
+]);
+
 const VERSION_TEXT = {
   pending_review: 'version.pending_review',
   approved: 'version.approved',
@@ -267,15 +277,26 @@ export default async function ContentPage({
   const latestStoryboardId = storyboardList[0]?.id;
   const scriptJobId = scriptList.find((s) => s.generationJobId)?.generationJobId;
   const storyboardJobId = storyboardList.find((s) => s.generationJobId)?.generationJobId;
-  const [storyboard, scriptJob, storyboardJob] = await Promise.all([
+  // After a new version of an approved storyboard is made, the approved one stays in use: its
+  // scenes still describe the Scenes tab until the new version is approved.
+  const [storyboard, approvedStoryboard, scriptJob, storyboardJob] = await Promise.all([
     latestStoryboardId
       ? apiGet<StoryboardVersionDetailDto>(`/storyboards/${latestStoryboardId}`)
+      : Promise.resolve(null),
+    approvedBoard && approvedBoard !== latestStoryboardId
+      ? apiGet<StoryboardVersionDetailDto>(`/storyboards/${approvedBoard}`)
       : Promise.resolve(null),
     scriptJobId ? apiGet<GenerationJobDto>(`/generation-jobs/${scriptJobId}`) : null,
     storyboardJobId ? apiGet<GenerationJobDto>(`/generation-jobs/${storyboardJobId}`) : null,
   ]);
   const imageData = images?.kind === 'ok' ? images.data : null;
   const board = storyboard?.kind === 'ok' ? storyboard.data : null;
+  const boardInUse =
+    approvedStoryboard?.kind === 'ok'
+      ? approvedStoryboard.data
+      : board?.id === approvedBoard
+        ? board
+        : null;
   const scriptJobData = scriptJob?.kind === 'ok' ? scriptJob.data : null;
   const storyboardJobData = storyboardJob?.kind === 'ok' ? storyboardJob.data : null;
   const imageJobs = jobsOf(imageData?.scenes);
@@ -719,12 +740,13 @@ export default async function ContentPage({
       </details>
     ) : null;
 
-  // Once a storyboard is approved (gate 2) its scenes are no longer edited from here.
+  // An approved storyboard (gate 2) can still be edited or regenerated: either makes a new
+  // version that waits for review, and the approved one stays in use until then.
   const boardApproved = storyboardList.some((b) => b.isApproved);
-  const canEditBoard = canEdit && !boardApproved;
+  const canEditBoard = canEdit && board !== null && !board.stale;
   const generateStoryboard =
-    // Like the script: hidden once a storyboard is approved (gate 2); the model is chosen in a dialog.
-    canEdit && approvedScript && !boardApproved ? (
+    // The model is chosen in a dialog; hidden while a job of this item or its media is running.
+    canEdit && approvedScript && STORYBOARD_START.has(content.status) ? (
       <GenerateButton
         path={`/scripts/${approvedScript.id}/storyboards/generate`}
         label={storyboardList.length > 0 ? t('ws.regenerateBoard') : t('ws.generateBoard')}
@@ -733,8 +755,11 @@ export default async function ContentPage({
         models={optionsOf(textModels)}
         dialog={{
           title: storyboardList.length > 0 ? t('ws.regenerateBoard') : t('ws.generateBoard'),
-          description:
-            storyboardList.length > 0 ? t('pc.regenerateBoardDesc') : t('pc.generateBoardDesc'),
+          description: boardApproved
+            ? t('pc.regenerateApprovedBoardDesc')
+            : storyboardList.length > 0
+              ? t('pc.regenerateBoardDesc')
+              : t('pc.generateBoardDesc'),
         }}
       />
     ) : null;
@@ -772,6 +797,19 @@ export default async function ContentPage({
       {content.status === 'storyboarding' && (
         <p className="notice" role="status">
           {t('ws.board.generating')}
+        </p>
+      )}
+      {canEdit && board.isApproved && (
+        <p className="notice" role="note">
+          {t('ws.board.approvedEditHint')}
+        </p>
+      )}
+      {!board.isApproved && boardInUse && boardInUse.id !== board.id && (
+        <p className="notice" role="note">
+          {t('ws.board.newVersionHint', {
+            current: boardInUse.version,
+            next: board.version,
+          })}
         </p>
       )}
       <FocusReview
@@ -883,18 +921,19 @@ export default async function ContentPage({
   );
 
   const sceneInfo: Record<string, SceneInfo> = Object.fromEntries(
-    (board && imageData && board.id === imageData.storyboardVersionId ? board.scenes : []).map(
-      (sc) => [
-        sc.id,
-        {
-          visualDescription: sc.visualDescription,
-          shotType: sc.shotType,
-          cameraAngle: sc.cameraAngle,
-          cameraMovement: sc.cameraMovement,
-          onScreenText: sc.onScreenText,
-        },
-      ],
-    ),
+    (boardInUse && imageData && boardInUse.id === imageData.storyboardVersionId
+      ? boardInUse.scenes
+      : []
+    ).map((sc) => [
+      sc.id,
+      {
+        visualDescription: sc.visualDescription,
+        shotType: sc.shotType,
+        cameraAngle: sc.cameraAngle,
+        cameraMovement: sc.cameraMovement,
+        onScreenText: sc.onScreenText,
+      },
+    ]),
   );
   const scenesPanel = (
     <>

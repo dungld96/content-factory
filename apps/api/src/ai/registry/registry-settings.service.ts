@@ -44,7 +44,12 @@ import {
   planMixRouteImageImport,
   planMixRouteTextImport,
 } from '../providers/mixroute-catalog.js';
-import { planVercelImport, vercelCatalogUrl } from '../providers/vercel-catalog.js';
+import {
+  planVercelImageImport,
+  planVercelImport,
+  planVercelVideoImport,
+  vercelCatalogUrl,
+} from '../providers/vercel-catalog.js';
 import {
   GatewayChoiceError,
   planGatewaySwitch,
@@ -82,6 +87,10 @@ const notRoutable = (message: string) =>
  * Registry changes by platform operators over HTTP (P1 design O1, O4, O5). Every write goes
  * through {@link RegistryAdminService}, the same code as the operator CLI, and is audited.
  */
+/** Stored on Vercel video models (P7c C6). */
+const VERCEL_VIDEO_DATA_POLICY =
+  'Vercel AI Gateway: no zero-data-retention for async video jobs; the first frame and prompt are sent to the upstream provider, which returns the clip by a temporary URL.';
+
 @Injectable()
 export class RegistrySettingsService {
   constructor(
@@ -354,22 +363,24 @@ export class RegistrySettingsService {
 
   /**
    * P7: previews or applies an import from Vercel AI Gateway's public model list (text models in
-   * P7a; no key, no cost). Prices are recorded as published (`official_api`, USD per token) after
-   * the unit check; new models start disabled.
+   * P7a, Seedream image models in P7b; no key, no cost). Prices are recorded as published
+   * (`official_api`) after the unit check; new models start disabled.
    */
   private async importVercelModels(
     actor: Actor,
     input: ImportAiModelsRequest,
   ): Promise<ImportAiModelsResponseDto> {
-    if (input.catalog !== 'llm') {
+    if (input.catalog === 'tts') {
       throw new ApiError({
         status: HttpStatus.UNPROCESSABLE_ENTITY,
         code: ApiErrorCode.ValidationFailed,
-        message: 'Vercel AI Gateway image, video and voice models are not available yet (P7b).',
+        message: 'Vercel AI Gateway voice models are not available yet.',
       });
     }
     const baseUrl = this.env.AI_GATEWAY_BASE_URL;
     const keys = [...new Set(input.modelKeys)];
+    if (input.catalog === 'image') return this.importVercelImageModels(actor, input, baseUrl, keys);
+    if (input.catalog === 'video') return this.importVercelVideoModels(actor, input, baseUrl, keys);
     let plan: Awaited<ReturnType<typeof planVercelImport>>;
     try {
       plan = await planVercelImport(baseUrl, keys);
@@ -405,6 +416,133 @@ export class RegistrySettingsService {
         by: { actorId: actor.userId },
         provider: VERCEL_PROVIDER_ROW,
         priceSource: 'official_api',
+      });
+    });
+    return {
+      applied: true,
+      entries: previews.map((p) => {
+        const o = outcomes.find((x) => x.modelKey === p.modelKey);
+        return {
+          ...p,
+          action: o?.action ?? null,
+          newPrices: o?.newPrices ?? null,
+          detail: o ? [...o.detail] : [],
+        };
+      }),
+    };
+  }
+
+  /** P7c: image-to-video models from Vercel's public list (per-second prices, inline frame). */
+  private async importVercelVideoModels(
+    actor: Actor,
+    input: ImportAiModelsRequest,
+    baseUrl: string,
+    keys: readonly string[],
+  ): Promise<ImportAiModelsResponseDto> {
+    let plan: Awaited<ReturnType<typeof planVercelVideoImport>>;
+    try {
+      plan = await planVercelVideoImport(baseUrl, keys);
+    } catch (error) {
+      throw new ApiError({
+        status: HttpStatus.BAD_GATEWAY,
+        code: ApiErrorCode.CatalogUnavailable,
+        message: `The Vercel AI Gateway model list could not be used: ${error instanceof Error ? error.message : 'unknown error'}`,
+      });
+    }
+    const previews = plan.map((e) => {
+      if (!e.ok) {
+        return { modelKey: e.modelKey, ok: false, summary: null, warnings: [], reason: e.reason };
+      }
+      const c = e.model.constraints;
+      const prices = e.model.prices
+        .map((p) => `${p.metric}${p.variant ? ` [${p.variant}]` : ''} = ${p.unitPrice.toString()}`)
+        .join(', ');
+      const limits =
+        c.kind === 'video'
+          ? `durations ${c.durations.join(', ')} s; resolutions ${c.resolutions.join(', ')}`
+          : '';
+      return {
+        modelKey: e.modelKey,
+        ok: true,
+        summary: `${prices}; ${limits}`,
+        warnings: [...e.model.warnings],
+        reason: null,
+      };
+    });
+    if (!input.apply) {
+      return {
+        applied: false,
+        entries: previews.map((p) => ({ ...p, action: null, newPrices: null, detail: [] })),
+      };
+    }
+    let outcomes: ImportOutcome[] = [];
+    await this.wrap(async () => {
+      outcomes = await this.admin.applyOpenRouterMediaImport(plan, {
+        ...(input.tier ? { tier: input.tier } : {}),
+        sourceUrl: () => vercelCatalogUrl(baseUrl),
+        by: { actorId: actor.userId },
+        provider: VERCEL_PROVIDER_ROW,
+        dataPolicyNotes: VERCEL_VIDEO_DATA_POLICY,
+      });
+    });
+    return {
+      applied: true,
+      entries: previews.map((p) => {
+        const o = outcomes.find((x) => x.modelKey === p.modelKey);
+        return {
+          ...p,
+          action: o?.action ?? null,
+          newPrices: o?.newPrices ?? null,
+          detail: o ? [...o.detail] : [],
+        };
+      }),
+    };
+  }
+
+  /** P7b: Seedream image models from Vercel's public list (one price per image). */
+  private async importVercelImageModels(
+    actor: Actor,
+    input: ImportAiModelsRequest,
+    baseUrl: string,
+    keys: readonly string[],
+  ): Promise<ImportAiModelsResponseDto> {
+    let plan: Awaited<ReturnType<typeof planVercelImageImport>>;
+    try {
+      plan = await planVercelImageImport(baseUrl, keys);
+    } catch (error) {
+      throw new ApiError({
+        status: HttpStatus.BAD_GATEWAY,
+        code: ApiErrorCode.CatalogUnavailable,
+        message: `The Vercel AI Gateway model list could not be used: ${error instanceof Error ? error.message : 'unknown error'}`,
+      });
+    }
+    const previews = plan.map((e) =>
+      e.ok
+        ? {
+            modelKey: e.modelKey,
+            ok: true,
+            summary: `${e.model.prices.map((p) => `${p.metric} = ${p.sourceValue}`).join(', ')}; up to ${String(e.model.constraints.maxImages)} image(s), ${String(e.model.constraints.maxReferences)} reference(s); ratios ${e.model.constraints.aspectRatios.join(', ')}`,
+            warnings: [...e.model.warnings],
+            reason: null,
+          }
+        : { modelKey: e.modelKey, ok: false, summary: null, warnings: [], reason: e.reason },
+    );
+    if (!input.apply) {
+      return {
+        applied: false,
+        entries: previews.map((p) => ({ ...p, action: null, newPrices: null, detail: [] })),
+      };
+    }
+    let outcomes: ImportOutcome[] = [];
+    await this.wrap(async () => {
+      outcomes = await this.admin.applyOpenRouterImageImport(plan, {
+        ...(input.tier ? { tier: input.tier } : {}),
+        sourceUrl: () => vercelCatalogUrl(baseUrl),
+        by: { actorId: actor.userId },
+        provider: VERCEL_PROVIDER_ROW,
+        priceSource: 'official_api',
+        dataPolicyNotes: () =>
+          'Vercel AI Gateway: no zero-data-retention endpoint for this model (zdr: none); no training on inputs (no_training: all).',
       });
     });
     return {
@@ -579,7 +717,7 @@ export class RegistrySettingsService {
     try {
       plan = planGatewaySwitch({
         providerKey,
-        supportsZeroDataRetention: supportsZeroDataRetention(providerKey),
+        supportsZeroDataRetention: (task) => supportsZeroDataRetention(providerKey, task),
         tasks: ROUTED_TASKS,
         routes,
         candidates,

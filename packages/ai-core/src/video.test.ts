@@ -8,6 +8,7 @@ import {
   videoConstraintsSchema,
   ttsConstraintIssues,
   videoConstraintIssues,
+  videoOutputBox,
   type VideoConstraints,
   type VideoRequest,
 } from './media.js';
@@ -268,5 +269,31 @@ describe('MockTtsProvider', () => {
     expect(result).toMatchObject({ mimeType: 'audio/mpeg', characters: 8 });
     expect(result.reportedCost?.toString()).toBe('0.001');
     expect(mock.calls).toHaveLength(1);
+  });
+});
+
+describe('P7c inline first frame', () => {
+  it('gives the clip output box for the ratio', () => {
+    expect(videoOutputBox('720p', '9:16')).toEqual({ width: 720, height: 1280 });
+    expect(videoOutputBox('1080p', '16:9')).toEqual({ width: 1920, height: 1080 });
+    expect(videoOutputBox('480p', '1:1')).toEqual({ width: 480, height: 480 });
+  });
+
+  it('accepts maxInlineFrameBytes within its bounds only', () => {
+    const base = {
+      kind: 'video',
+      durations: [5],
+      resolutions: ['720p'],
+      aspectRatios: ['9:16'],
+      frameImages: ['first_frame'],
+      audio: false,
+      seed: false,
+    };
+    expect(videoConstraintsSchema.safeParse({ ...base, maxInlineFrameBytes: 204800 }).success).toBe(
+      true,
+    );
+    expect(videoConstraintsSchema.safeParse({ ...base, maxInlineFrameBytes: 100 }).success).toBe(
+      false,
+    );
   });
 });

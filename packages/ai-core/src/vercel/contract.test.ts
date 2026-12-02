@@ -13,10 +13,13 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { GenerationContext } from '../capability.js';
 import { ProviderError, ProviderErrorCode, ProviderErrorOutcome } from '../errors.js';
 import type { LlmRequest } from '../llm.js';
+import type { ImageRequest, VideoRequest } from '../media.js';
 import type { VercelConfig } from './config.js';
 import { lookupVercelGenerationCost } from './generation-cost.js';
 import { checkVercelKey } from './key-check.js';
+import { buildVercelImageBody, VercelImageProvider } from './image-provider.js';
 import { buildVercelChatBody, VercelLlmProvider } from './llm-provider.js';
+import { buildVercelVideoBody, VercelVideoProvider } from './video-provider.js';
 import { listVercelModels } from './model-list.js';
 
 interface Scripted {
@@ -368,5 +371,296 @@ describe('listVercelModels', () => {
       'bytedance/seedream-5.5',
     ]);
     expect(models[0]?.pricing?.input_tiers?.[1]).toEqual({ cost: '0.0000005', min: 100001 });
+  });
+});
+
+// ------------------------------------------------------------------------------------ image
+// Shapes recorded from the live Seedream 5.5 calls of 2026-12-03 (verification record §8); the
+// image bytes are replaced by a 1×1 PNG.
+
+const PNG_B64 =
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+
+const imageRequest: ImageRequest = {
+  modelKey: 'bytedance/seedream-5.5',
+  prompt: 'A cup of green tea on a wooden table',
+  aspectRatio: '9:16',
+  resolution: '2K',
+  count: 1,
+  references: [{ mimeType: 'image/png', bytes: new Uint8Array(Buffer.from(PNG_B64, 'base64')) }],
+};
+
+const imageResponse = {
+  images: [PNG_B64],
+  warnings: [],
+  providerMetadata: {
+    gateway: {
+      routing: {
+        originalModelId: 'bytedance/seedream-5.5',
+        resolvedProvider: 'bytedance',
+        canonicalSlug: 'bytedance/seedream-5.5',
+        finalProvider: 'bytedance',
+      },
+      cost: '0.028',
+      marketCost: '0.028',
+      gatewayCost: '0.028',
+      generationId: 'gen_01M8VX5ZFRFBAX8Z8W4S08JXZJ',
+    },
+  },
+  usage: { outputTokens: 8100, totalTokens: 8100 },
+};
+
+describe('buildVercelImageBody', () => {
+  it('sends an explicit size, the references as files and no watermark', () => {
+    expect(buildVercelImageBody(imageRequest)).toEqual({
+      prompt: imageRequest.prompt,
+      n: 1,
+      size: '1152x2048',
+      providerOptions: { bytedance: { watermark: false } },
+      files: [{ type: 'file', mediaType: 'image/png', data: PNG_B64 }],
+    });
+  });
+
+  it.each([
+    [{ modelKey: 'openai/gpt-image-2' }, 'Seedream models only'],
+    [{ dataPolicy: { zeroDataRetention: true } }, 'zero-data-retention'],
+    [{ count: 2 }, 'one image per call'],
+    [{ seed: 7 }, 'seed'],
+  ] as const)('refuses %o before sending', (change, message) => {
+    const error = (() => {
+      try {
+        buildVercelImageBody({ ...imageRequest, ...change });
+      } catch (e) {
+        return e as ProviderError;
+      }
+      throw new Error('expected a refusal');
+    })();
+    expect(error.code).toBe(ProviderErrorCode.INVALID_REQUEST);
+    expect(error.outcome).toBe(ProviderErrorOutcome.NOT_SENT);
+    expect(error.message).toContain(message);
+  });
+});
+
+describe('VercelImageProvider', () => {
+  it('posts to /v4/ai/image-model with the gateway headers and reads the reported cost', async () => {
+    script.push({ status: 200, body: imageResponse });
+    const result = await new VercelImageProvider(config()).generate(
+      imageRequest,
+      context,
+      new AbortController().signal,
+    );
+    expect(received).toHaveLength(1); // the cost came in the response: no lookup
+    const [call] = received;
+    expect(call?.method).toBe('POST');
+    expect(call?.url).toBe('/v4/ai/image-model');
+    expect(call?.headers['authorization']).toBe(`Bearer ${API_KEY}`);
+    expect(call?.headers['ai-model-id']).toBe('bytedance/seedream-5.5');
+    expect(call?.headers['ai-image-model-specification-version']).toBe('4');
+    expect(call?.headers['ai-gateway-protocol-version']).toBe('0.0.1');
+    expect(call?.headers['ai-gateway-auth-method']).toBe('api-key');
+    expect(call?.body).toMatchObject({ size: '1152x2048', n: 1 });
+    expect(result.images).toHaveLength(1);
+    expect(result.images[0]?.declaredType).toBe('image/png');
+    expect(result.reportedCost?.toString()).toBe('0.028');
+    expect(result.providerRequestId).toBe('gen_01M8VX5ZFRFBAX8Z8W4S08JXZJ');
+    expect(result.servedModel).toBe('bytedance/seedream-5.5');
+    expect(result.usage).toMatchObject({ outputImages: 1, inputImages: 1, outputTokens: 8100 });
+  });
+
+  it('falls back to the generation lookup when the response has no cost', async () => {
+    const noCost = structuredClone(imageResponse) as Record<string, unknown>;
+    delete (noCost['providerMetadata'] as { gateway: Record<string, unknown> }).gateway['cost'];
+    script.push(
+      { status: 200, body: noCost },
+      { status: 200, body: { data: { id: 'gen_01M8VX5ZFRFBAX8Z8W4S08JXZJ', total_cost: 0.028 } } },
+    );
+    const result = await new VercelImageProvider(config()).generate(
+      imageRequest,
+      context,
+      new AbortController().signal,
+    );
+    expect(received[1]?.url).toBe('/v1/generation?id=gen_01M8VX5ZFRFBAX8Z8W4S08JXZJ');
+    expect(result.reportedCost?.toString()).toBe('0.028');
+  });
+
+  it('maps the live free-tier refusal (403 RestrictedModelsError) to a permission error', async () => {
+    script.push({
+      status: 403,
+      body: {
+        error: {
+          message: 'Free tier users do not have access to this model.',
+          type: 'no_providers_available',
+          param: { statusCode: 403, name: 'RestrictedModelsError' },
+        },
+        providerMetadata: { gateway: { generationId: 'gen_01M8VWPBEH8F0TYJPGR1FK7EXS' } },
+      },
+    });
+    const error = await rejectionOf(
+      new VercelImageProvider(config()).generate(
+        imageRequest,
+        context,
+        new AbortController().signal,
+      ),
+    );
+    expect(error.code).toBe(ProviderErrorCode.PERMISSION_DENIED);
+    expect(error.outcome).toBe(ProviderErrorOutcome.REJECTED);
+  });
+
+  it('treats an empty image list as a failure after acceptance, keeping the cost', async () => {
+    script.push({ status: 200, body: { ...imageResponse, images: [] } });
+    const error = await rejectionOf(
+      new VercelImageProvider(config()).generate(
+        imageRequest,
+        context,
+        new AbortController().signal,
+      ),
+    );
+    expect(error.code).toBe(ProviderErrorCode.EMPTY_OUTPUT);
+    expect(error.outcome).toBe(ProviderErrorOutcome.FAILED_AFTER_ACCEPTANCE);
+    expect(error.reportedCost?.toString()).toBe('0.028');
+  });
+});
+
+// ------------------------------------------------------------------------------------ video
+// Shapes recorded from the live Grok Imagine Video 1.5 Lite call of 2026-12-03 (verification
+// record §10).
+
+const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]);
+
+const videoRequest: VideoRequest = {
+  modelKey: 'spacexai/grok-imagine-video-1.5-lite',
+  prompt: 'Slow push-in on the desk',
+  durationSeconds: 5,
+  resolution: '720p',
+  aspectRatio: '9:16',
+  generateAudio: false,
+  firstFrame: { mimeType: 'image/jpeg', bytes: JPEG },
+};
+
+const operation = { gatewayJobId: 'job_01M8VYXJ7F5NSHH5ED2ACS0A1T' };
+const jobId = `spacexai/grok-imagine-video-1.5-lite ${JSON.stringify(operation)}`;
+const started = {
+  operation,
+  providerMetadata: {
+    gateway: { asyncJob: { jobId: operation.gatewayJobId, status: 'queued' } },
+  },
+  warnings: [],
+};
+const pending = {
+  status: 'pending',
+  providerMetadata: { gateway: { asyncJob: { attempts: 1, status: 'running' } } },
+};
+const completed = (video: Record<string, unknown>) => ({
+  status: 'completed',
+  videos: [video],
+  warnings: [],
+  providerMetadata: {
+    gateway: {
+      asyncJob: { status: 'completed', result: { expiresAt: 1796321150140 } },
+      generationId: 'gen_01M8VYXJ7FXF7BD1QG7AMA8GAT',
+    },
+  },
+});
+const MP4_URL = 'https://vidgen.x.ai/xai-vidgen-bucket/xai-video-1.mp4';
+
+describe('buildVercelVideoBody', () => {
+  it('sends the landscape resolution string, the ratio and the frame as base64', () => {
+    expect(buildVercelVideoBody(videoRequest)).toEqual({
+      prompt: videoRequest.prompt,
+      n: 1,
+      aspectRatio: '9:16',
+      resolution: '1280x720',
+      duration: 5,
+      generateAudio: false,
+      image: {
+        type: 'file',
+        mediaType: 'image/jpeg',
+        data: Buffer.from(JPEG).toString('base64'),
+      },
+    });
+  });
+});
+
+describe('VercelVideoProvider', () => {
+  const provider = () => new VercelVideoProvider(config());
+  const signal = () => new AbortController().signal;
+
+  it('starts the job with the gateway headers and keeps the model with the operation', async () => {
+    script.push({ status: 202, body: started });
+    const state = await provider().submit(videoRequest, context, signal());
+    const [call] = received;
+    expect(call?.url).toBe('/v4/ai/video-model/start');
+    expect(call?.headers['ai-model-id']).toBe('spacexai/grok-imagine-video-1.5-lite');
+    expect(call?.headers['ai-video-model-specification-version']).toBe('4');
+    expect(call?.headers['ai-gateway-protocol-version']).toBe('0.0.1');
+    expect(state).toMatchObject({ providerJobId: jobId, status: 'pending', outputCount: 0 });
+    expect(state.providerJobId.length).toBeLessThanOrEqual(200);
+  });
+
+  it('refuses a start request over 300 KiB before sending', async () => {
+    const big = {
+      ...videoRequest,
+      firstFrame: { mimeType: 'image/jpeg' as const, bytes: new Uint8Array(240 * 1024) },
+    };
+    const error = await rejectionOf(provider().submit(big, context, signal()));
+    expect(error.code).toBe(ProviderErrorCode.INVALID_REQUEST);
+    expect(error.outcome).toBe(ProviderErrorOutcome.NOT_SENT);
+    expect(received).toHaveLength(0);
+  });
+
+  it('polls with the stored operation; pending reads as running', async () => {
+    script.push({ status: 200, body: pending });
+    const state = await provider().poll(jobId, context, signal());
+    expect(received[0]?.url).toBe('/v4/ai/video-model/status');
+    expect(received[0]?.body).toEqual({ operation });
+    expect(received[0]?.headers['ai-model-id']).toBe('spacexai/grok-imagine-video-1.5-lite');
+    expect(state.status).toBe('running');
+  });
+
+  it('reads the cost from the generation lookup once completed', async () => {
+    script.push(
+      { status: 200, body: completed({ type: 'url', url: MP4_URL, mediaType: 'video/mp4' }) },
+      { status: 200, body: { data: { id: 'gen_01M8VYXJ7FXF7BD1QG7AMA8GAT', total_cost: 0.11 } } },
+    );
+    const state = await provider().poll(jobId, context, signal());
+    expect(received[1]?.url).toBe('/v1/generation?id=gen_01M8VYXJ7FXF7BD1QG7AMA8GAT');
+    expect(state).toMatchObject({ status: 'completed', outputCount: 1 });
+    expect(state.reportedCost?.toString()).toBe('0.11');
+    expect(state.expiresAt?.getTime()).toBe(1796321150140);
+  });
+
+  it('maps error and cancelled', async () => {
+    script.push(
+      { status: 200, body: { status: 'error', error: 'moderation' } },
+      { status: 200, body: { status: 'cancelled' } },
+    );
+    expect(await provider().poll(jobId, context, signal())).toMatchObject({
+      status: 'failed',
+      error: 'moderation',
+    });
+    expect((await provider().poll(jobId, context, signal())).status).toBe('cancelled');
+  });
+
+  it('downloads a base64 video from the status, and refuses a non-https URL', async () => {
+    const mp4 = Buffer.from('fake mp4 bytes');
+    script.push({
+      status: 200,
+      body: completed({ type: 'base64', data: mp4.toString('base64'), mediaType: 'video/mp4' }),
+    });
+    const download = await provider().download(jobId, 0, context, signal());
+    const chunks: Uint8Array[] = [];
+    for await (const chunk of download.body) chunks.push(chunk);
+    expect(Buffer.concat(chunks).toString()).toBe('fake mp4 bytes');
+    expect(download.contentType).toBe('video/mp4');
+
+    script.push({ status: 200, body: completed({ type: 'url', url: 'http://insecure/x.mp4' }) });
+    const error = await rejectionOf(provider().download(jobId, 0, context, signal()));
+    expect(error.code).toBe(ProviderErrorCode.MALFORMED_RESPONSE);
+  });
+
+  it('refuses a provider job id it did not write', async () => {
+    const error = await rejectionOf(provider().poll('not-ours', context, signal()));
+    expect(error.outcome).toBe(ProviderErrorOutcome.NOT_SENT);
+    expect(received).toHaveLength(0);
   });
 });

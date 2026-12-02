@@ -1177,7 +1177,7 @@ export const EN = {
   'import.gw.mixroute': 'MixRoute (any text model; images: Seedream, Gemini)',
   'import.gw.vercel': 'Vercel AI Gateway (text models, public price list)',
   'import.keysHintVercel':
-    '(Vercel ids as in its model list, e.g. anthropic/claude-haiku-5.5. Prices come from Vercel’s list; costs are read per call)',
+    '(Vercel ids as in its model list, e.g. anthropic/claude-haiku-5.5, or bytedance/seedream-5.5 for images. Prices come from Vercel’s list; costs are read per call)',
   'import.keysHintMixroute':
     '(MixRoute ids as on mixroute.ai/models, e.g. qwen3-max. Models outside the verified list come without prices: add them with "Add price")',
   'import.catalog': 'Catalog',
@@ -1507,6 +1507,10 @@ export const EN = {
   'ws.board.label': 'Storyboard version {version}',
   'ws.board.title': 'Storyboard · Version {version}',
   'ws.board.meta': '{scenes} scenes · {seconds} seconds total · {source}',
+  'ws.board.approvedEditHint':
+    'This storyboard is approved and in use. Editing a scene or regenerating makes a new version for review; this one stays in use until you approve it. Scenes that stay the same keep their images, clips and voice-overs.',
+  'ws.board.newVersionHint':
+    'Version {current} stays in use until you approve version {next}. Scenes that stay the same keep their images, clips and voice-overs.',
   'ws.board.generating': 'Generating a storyboard…',
   'ws.board.scenes': 'Scenes',
   'ws.board.sceneTag': 'SCENE {number} · {start}–{end}s',
@@ -1606,6 +1610,8 @@ export const EN = {
     'The model splits the approved script into scenes with shots and prompts. It waits for your review (gate 2).',
   'pc.regenerateBoardDesc':
     'Writes a new storyboard version from the approved script. Earlier versions stay; the new one waits for your review.',
+  'pc.regenerateApprovedBoardDesc':
+    'Writes a new storyboard version from the approved script. The approved storyboard and its media stay in use until you approve the new version; scenes that stay the same reuse their images, clips and voice-overs at no cost.',
   'pc.title': 'Title',
   'pc.hook': 'Hook',
   'pc.voiceOver': 'Voice-over',

@@ -15,13 +15,13 @@ import { countedLines } from '@/lib/format';
 
 const CATALOGS = ['llm', 'image', 'video', 'tts'] as const;
 const GATEWAYS = ['openrouter', 'mixroute', 'vercel'] as const;
-/** MixRoute's curated catalog covers text and image models only (P5a); Vercel text only (P7a). */
+/** MixRoute's curated catalog covers text and image models only (P5a); Vercel text (P7a), Seedream images (P7b) and image-to-video (P7c). */
 const GATEWAY_CATALOGS: Readonly<
   Record<(typeof GATEWAYS)[number], readonly (typeof CATALOGS)[number][]>
 > = {
   openrouter: CATALOGS,
   mixroute: ['llm', 'image'],
-  vercel: ['llm'],
+  vercel: ['llm', 'image', 'video'],
 };
 const PLACEHOLDER: Readonly<Record<(typeof GATEWAYS)[number], string>> = {
   openrouter: 'google/gemini-3.5-flash-lite',

@@ -219,6 +219,28 @@ describe('video jobs', () => {
     expect(await contentStatus()).toBe('asset_review');
   });
 
+  it('sends a JPEG first frame within the model cap (P7c C2); the keyframe asset is unchanged', async () => {
+    const model = await prisma.aiModel.findUniqueOrThrow({ where: { id: mw.videoModelId } });
+    await prisma.aiModel.update({
+      where: { id: mw.videoModelId },
+      data: {
+        mediaConstraints: {
+          ...(model.mediaConstraints as Record<string, unknown>),
+          maxInlineFrameBytes: 16 * 1024,
+        },
+      },
+    });
+    const mock = videoMock();
+    const processor = build({ video: mock });
+    const jobId = await newVideoJob();
+
+    expect(await processor.process(jobId)).toMatchObject({ type: 'submitted' });
+    const frame = mock.submissions[0]?.firstFrame;
+    expect(frame?.mimeType).toBe('image/jpeg');
+    expect(frame?.bytes.byteLength).toBeLessThanOrEqual(16 * 1024);
+    expect([...(frame?.bytes.subarray(0, 2) ?? [])]).toEqual([0xff, 0xd8]);
+  });
+
   it('a worker restart resumes polling and never submits a second time', async () => {
     const first = videoMock();
     const jobId = await newVideoJob();

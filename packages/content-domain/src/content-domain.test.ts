@@ -369,6 +369,10 @@ describe('content status transitions (design §9)', () => {
     ['scripting', { type: 'job_ended_without_result', previous: 'draft' }, 'draft'],
     ['script_review', { type: 'storyboard_job_queued' }, 'storyboarding'],
     ['storyboard_review', { type: 'storyboard_job_queued' }, 'storyboarding'],
+    // A storyboard can be regenerated after it was approved and rendered.
+    ['quality_review', { type: 'storyboard_job_queued' }, 'storyboarding'],
+    ['approved', { type: 'storyboard_job_queued' }, 'storyboarding'],
+    ['exported', { type: 'storyboard_job_queued' }, 'storyboarding'],
     ['storyboarding', { type: 'storyboard_created' }, 'storyboard_review'],
     [
       'storyboarding',
@@ -385,6 +389,8 @@ describe('content status transitions (design §9)', () => {
   const refused: [ContentStatus, PipelineEvent][] = [
     ['scripting', { type: 'script_job_queued' }],
     ['draft', { type: 'storyboard_job_queued' }],
+    ['generating_assets', { type: 'storyboard_job_queued' }],
+    ['rendering', { type: 'storyboard_job_queued' }],
     ['draft', { type: 'script_created' }],
     ['script_review', { type: 'storyboard_created' }],
     ['draft', { type: 'job_ended_without_result', previous: 'draft' }],

@@ -8,6 +8,8 @@
 //                              [--effective-from <ISO>] [--min-prompt-tokens <n>] [--provider openrouter]
 //   pnpm ai:registry route list
 //   pnpm ai:registry model import-openrouter-images <modelKey>... [--tier <tier>] [--endpoint <slug>] [--apply]
+//   pnpm ai:registry model import-vercel-images <modelKey>... [--tier <tier>] [--apply]       (P7b)
+//   pnpm ai:registry model import-vercel-videos <modelKey>... [--tier <tier>] [--apply]       (P7c)
 //   pnpm ai:registry route set <script_generation|storyboard_generation|image_generation|video_generation|tts_generation> <modelKey> [--provider openrouter] [--zdr]
 //   pnpm ai:registry invocations mark-abandoned
 //   pnpm ai:registry circuit list
@@ -73,13 +75,23 @@ import {
 } from '../ai/providers/openrouter-media-catalog.js';
 import { smokeTts, smokeVideo } from './media-smoke.js';
 import { inspectImage } from '@acf/storage';
-import { RegistryAdminError, RegistryAdminService } from '../ai/registry/registry-admin.service.js';
+import {
+  planVercelImageImport,
+  planVercelVideoImport,
+  vercelCatalogUrl,
+} from '../ai/providers/vercel-catalog.js';
+import {
+  RegistryAdminError,
+  RegistryAdminService,
+  VERCEL_PROVIDER_ROW,
+} from '../ai/registry/registry-admin.service.js';
 
 const STATUSES = new Set<string>(['enabled', 'disabled', 'degraded']);
 const TIERS = new Set<string>(['economy', 'balanced', 'premium']);
 const SOURCES = new Set<string>(['official_api', 'official_page', 'manual_estimate']);
 const METRICS = new Set<string>(Object.values(PriceMetric));
 const DEFAULT_BASE_URL = 'https://openrouter.ai/api/v1';
+const VERCEL_DEFAULT_LIST_URL = 'https://ai-gateway.vercel.sh/v1';
 
 /** Job kinds an operator can route (`route set`). */
 const ROUTABLE_TASKS = [
@@ -330,6 +342,98 @@ export async function runAiRegistryCli(
       const outcomes = await admin.applyOpenRouterImport(plan, {
         ...(values.tier ? { tier: values.tier as AiQualityTier } : {}),
         sourceUrl: catalogUrl(baseUrl),
+      });
+      for (const o of outcomes) {
+        io.out(
+          `${o.action === 'refused' ? '✖' : '✔'} ${o.modelKey}: ${o.action}, ${String(o.newPrices)} new price row(s)`,
+        );
+        for (const line of o.detail) io.out(`  ${line}`);
+      }
+      return outcomes.every((o) => o.action !== 'refused') ? 0 : 1;
+    }
+    if (group === 'model' && command === 'import-vercel-videos') {
+      if (positionals.length === 0)
+        return usage('model import-vercel-videos <modelKey>... [--tier <tier>] [--apply]');
+      if (values.tier !== undefined && !TIERS.has(values.tier))
+        return usage('--tier must be economy, balanced or premium');
+      const baseUrl = rawEnv['AI_GATEWAY_BASE_URL'] ?? VERCEL_DEFAULT_LIST_URL;
+      let plan: MediaPlanEntry[];
+      try {
+        plan = await planVercelVideoImport(baseUrl, positionals);
+      } catch (error) {
+        io.err(`✖ ${error instanceof Error ? error.message : String(error)}`);
+        return 1;
+      }
+      for (const entry of plan) {
+        if (!entry.ok) {
+          io.out(`✖ ${entry.modelKey}: ${entry.reason}`);
+          continue;
+        }
+        const c = entry.model.constraints;
+        io.out(
+          `• ${entry.modelKey}: ${entry.model.prices.map((p) => `${p.metric}${p.variant ? `[${p.variant}]` : ''}=${p.unitPrice.toString()}`).join(' ')}`,
+        );
+        if (c.kind === 'video') {
+          io.out(
+            `  durations [${c.durations.join(', ')}], resolutions [${c.resolutions.join(', ')}]`,
+          );
+        }
+        for (const warning of entry.model.warnings) io.out(`  ! ${warning}`);
+      }
+      if (!values.apply) {
+        io.out('(dry run: nothing written; pass --apply to write)');
+        return plan.every((e) => e.ok) ? 0 : 1;
+      }
+      const outcomes = await admin.applyOpenRouterMediaImport(plan, {
+        ...(values.tier ? { tier: values.tier as AiQualityTier } : {}),
+        sourceUrl: () => vercelCatalogUrl(baseUrl),
+        provider: VERCEL_PROVIDER_ROW,
+        dataPolicyNotes: 'Vercel AI Gateway: no zero-data-retention for async video jobs (P7c C6).',
+      });
+      for (const o of outcomes) {
+        io.out(
+          `${o.action === 'refused' ? '✖' : '✔'} ${o.modelKey}: ${o.action}, ${String(o.newPrices)} new price row(s)`,
+        );
+        for (const line of o.detail) io.out(`  ${line}`);
+      }
+      return outcomes.every((o) => o.action !== 'refused') ? 0 : 1;
+    }
+    if (group === 'model' && command === 'import-vercel-images') {
+      if (positionals.length === 0)
+        return usage('model import-vercel-images <modelKey>... [--tier <tier>] [--apply]');
+      if (values.tier !== undefined && !TIERS.has(values.tier))
+        return usage('--tier must be economy, balanced or premium');
+      const baseUrl = rawEnv['AI_GATEWAY_BASE_URL'] ?? VERCEL_DEFAULT_LIST_URL;
+      let plan: Awaited<ReturnType<typeof planVercelImageImport>>;
+      try {
+        plan = await planVercelImageImport(baseUrl, positionals);
+      } catch (error) {
+        io.err(`✖ ${error instanceof Error ? error.message : String(error)}`);
+        return 1;
+      }
+      for (const entry of plan) {
+        if (!entry.ok) {
+          io.out(`✖ ${entry.modelKey}: ${entry.reason}`);
+          continue;
+        }
+        const { constraints: c, prices } = entry.model;
+        io.out(
+          `• ${entry.modelKey}: ${prices.map((p) => `${p.metric}=${p.sourceValue}`).join(' ')}`,
+        );
+        io.out(
+          `  n≤${String(c.maxImages)}, references≤${String(c.maxReferences)}, ratios [${c.aspectRatios.join(', ')}], resolutions [${c.resolutions.join(', ')}]`,
+        );
+        for (const warning of entry.model.warnings) io.out(`  ! ${warning}`);
+      }
+      if (!values.apply) {
+        io.out('(dry run: nothing written; pass --apply to write)');
+        return plan.every((e) => e.ok) ? 0 : 1;
+      }
+      const outcomes = await admin.applyOpenRouterImageImport(plan, {
+        ...(values.tier ? { tier: values.tier as AiQualityTier } : {}),
+        sourceUrl: () => vercelCatalogUrl(baseUrl),
+        provider: VERCEL_PROVIDER_ROW,
+        priceSource: 'official_api',
       });
       for (const o of outcomes) {
         io.out(

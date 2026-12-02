@@ -12,6 +12,8 @@ import {
   type GenerationContext,
   type VideoJobState,
   type VideoRequest,
+  videoConstraintsSchema,
+  videoOutputBox,
 } from '@acf/ai-core';
 import type { TtsService, VideoService } from '@acf/ai-runtime';
 import {
@@ -31,6 +33,8 @@ import type { GenerationJob, PrismaClient } from '@acf/database';
 import {
   DEFAULT_MEDIA_TOOLS,
   AUDIO_LIMITS,
+  FrameTooLargeError,
+  prepareInlineFrame,
   inspectAudio,
   inspectVideoFile,
   MediaToolsMissingError,
@@ -168,8 +172,14 @@ export class MediaJobs {
     }
     const model = await prisma.aiModel.findUniqueOrThrow({
       where: { id: job.modelId },
-      select: { modelKey: true },
+      select: { modelKey: true, mediaConstraints: true },
     });
+    const firstFrame = await this.firstFrame(
+      job,
+      input,
+      { mimeType: keyframe.mimeType, bytes },
+      videoConstraintsSchema.safeParse(model.mediaConstraints).data?.maxInlineFrameBytes,
+    );
     return {
       modelKey: model.modelKey,
       prompt: buildVideoPrompt({ scene: input.scene, aspectRatio: input.aspectRatio }),
@@ -178,11 +188,48 @@ export class MediaJobs {
       aspectRatio: input.aspectRatio,
       generateAudio: input.generateAudio,
       ...(input.seed === null ? {} : { seed: input.seed }),
-      firstFrame: {
-        mimeType: keyframe.mimeType as 'image/png' | 'image/jpeg' | 'image/webp',
-        bytes,
-      },
+      firstFrame,
     };
+  }
+
+  /**
+   * The approved keyframe as the first frame. A model with `maxInlineFrameBytes` (P7c C2) gets a
+   * JPEG transport copy scaled to the clip's output size (never up) that fits the cap; the asset
+   * itself is unchanged. Nothing is sent when it cannot fit.
+   */
+  private async firstFrame(
+    job: GenerationJob,
+    input: VideoJobInput,
+    keyframe: { mimeType: string; bytes: Uint8Array },
+    maxInlineFrameBytes: number | undefined,
+  ): Promise<NonNullable<VideoRequest['firstFrame']>> {
+    const mimeType = keyframe.mimeType as 'image/png' | 'image/jpeg' | 'image/webp';
+    if (maxInlineFrameBytes === undefined) return { mimeType, bytes: keyframe.bytes };
+    const box = videoOutputBox(input.resolution, input.aspectRatio);
+    try {
+      const frame = await prepareInlineFrame({
+        bytes: keyframe.bytes,
+        mimeType,
+        maxWidth: box.width,
+        maxHeight: box.height,
+        maxBytes: maxInlineFrameBytes,
+        tools: this.deps.tools ?? DEFAULT_MEDIA_TOOLS,
+      });
+      this.deps.logger.log('info', 'video_frame_prepared', {
+        jobId: job.id,
+        width: frame.width,
+        height: frame.height,
+        bytes: frame.bytes.byteLength,
+        quality: frame.quality,
+        sha256: sha256Hex(frame.bytes),
+      });
+      return { mimeType: frame.mimeType, bytes: frame.bytes };
+    } catch (error) {
+      if (error instanceof FrameTooLargeError) {
+        throw new MediaPermanentError('INVALID_REQUEST', error.message);
+      }
+      throw error;
+    }
   }
 
   /** Submits once (decision V3) and schedules the first poll. */

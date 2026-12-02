@@ -74,7 +74,7 @@ describe('planGatewaySwitch', () => {
   ]);
   const base = {
     providerKey: 'mixroute',
-    supportsZeroDataRetention: false,
+    supportsZeroDataRetention: () => false,
     tasks: TASKS,
     routes,
     candidates,
@@ -122,7 +122,7 @@ describe('planGatewaySwitch', () => {
 
     const back = planGatewaySwitch({
       providerKey: 'openrouter',
-      supportsZeroDataRetention: true,
+      supportsZeroDataRetention: () => true,
       tasks: ['script_generation'],
       routes: onMixRoute,
       candidates: new Map([
@@ -130,5 +130,30 @@ describe('planGatewaySwitch', () => {
       ]),
     });
     expect(back[0]?.target).toEqual(model('google/gemini-3.5-flash-lite'));
+  });
+
+  it('keeps a ZDR image route when the gateway offers ZDR for text only (Vercel, P7b)', () => {
+    const textOnly = (task: AiTask) =>
+      task === 'script_generation' || task === 'storyboard_generation';
+    const plan = planGatewaySwitch({
+      ...base,
+      providerKey: 'vercel',
+      supportsZeroDataRetention: textOnly,
+      routes: new Map<AiTask, CurrentRoute>([
+        ['script_generation', route('openrouter', 'google/gemini-3.5-flash-lite', true)],
+        ['image_generation', route('openrouter', 'bytedance-seed/seedream-5-0-flash', true)],
+      ]),
+      candidates: new Map<AiTask, GatewayModel[]>([
+        ['script_generation', [model('google/gemini-3.5-flash-lite')]],
+        ['image_generation', [model('bytedance/seedream-5.5')]],
+      ]),
+    });
+    expect(plan.find((p) => p.task === 'script_generation')?.target).toEqual(
+      model('google/gemini-3.5-flash-lite'),
+    );
+    expect(plan.find((p) => p.task === 'image_generation')).toMatchObject({
+      target: null,
+      keptBecause: 'zdr_required',
+    });
   });
 });

@@ -57,7 +57,8 @@ export class GatewayChoiceError extends Error {
 
 export function planGatewaySwitch(input: {
   readonly providerKey: string;
-  readonly supportsZeroDataRetention: boolean;
+  /** Whether the gateway can keep this task's calls on zero-data-retention endpoints. */
+  readonly supportsZeroDataRetention: (task: AiTask) => boolean;
   readonly tasks: readonly AiTask[];
   readonly routes: ReadonlyMap<AiTask, CurrentRoute>;
   readonly candidates: ReadonlyMap<AiTask, readonly GatewayModel[]>;
@@ -74,7 +75,7 @@ export function planGatewaySwitch(input: {
       target,
       keptBecause,
     });
-    if (current?.zeroDataRetention && !input.supportsZeroDataRetention) {
+    if (current?.zeroDataRetention && !input.supportsZeroDataRetention(task)) {
       return plan(null, 'zdr_required');
     }
     const choice = input.choices?.[task];
